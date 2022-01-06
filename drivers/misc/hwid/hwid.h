@@ -11,19 +11,20 @@
 #include <linux/types.h>
 
 #define HARDWARE_PROJECT_UNKNOWN    0
-#define HARDWARE_PROJECT_L1         6 // thor
-#define HARDWARE_PROJECT_L1A        7 // loki
-#define HARDWARE_PROJECT_L2         1 // zeus
-#define HARDWARE_PROJECT_L2S        8 // unicorn
-#define HARDWARE_PROJECT_L3         2 // cupid
-#define HARDWARE_PROJECT_L3S        12 // mayfly
-#define HARDWARE_PROJECT_L9S        9 // ziyi
-#define HARDWARE_PROJECT_L10        4 // ingres
-#define HARDWARE_PROJECT_L12        10 // diting
-#define HARDWARE_PROJECT_L18        5 // zizhan
-#define HARDWARE_PROJECT_M11A       14 // mondrian
-#define HARDWARE_PROJECT_M16T       15 // marble
-#define HARDWARE_PROJECT_M80        11 // yudi
+#define HARDWARE_PROJECT_J18        1
+#define HARDWARE_PROJECT_K1         2
+#define HARDWARE_PROJECT_K2         3
+#define HARDWARE_PROJECT_K11        4
+#define HARDWARE_PROJECT_K1A        5
+#define HARDWARE_PROJECT_K9         6
+#define HARDWARE_PROJECT_K8         7
+#define HARDWARE_PROJECT_K3S        8
+#define HARDWARE_PROJECT_J18S       9
+#define HARDWARE_PROJECT_K9D        10
+#define HARDWARE_PROJECT_K9B        11
+#define HARDWARE_PROJECT_K9E        12
+#define HARDWARE_PROJECT_L9         13
+#define HARDWARE_PROJECT_M20        14
 
 typedef enum {
 	CountryCN = 0x00,
