@@ -5292,9 +5292,6 @@ static int dwc3_msm_check_extcon_prop(struct platform_device *pdev)
 	else
 		mdwc->apsd_source = PSY;
 
-	/* set the initial value */
-	mdwc->usb_data_enabled = true;
-
 	if (of_property_read_bool(node, "extcon")) {
 		ret = dwc3_msm_extcon_register(mdwc);
 		if (ret)
@@ -5694,6 +5691,9 @@ static int dwc3_msm_probe(struct platform_device *pdev)
 
 	mutex_init(&mdwc->suspend_resume_mutex);
 	mutex_init(&mdwc->role_switch_mutex);
+
+	/* set the initial value */
+	mdwc->usb_data_enabled = true;
 
 	if (of_property_read_bool(node, "usb-role-switch")) {
 		struct usb_role_switch_desc role_desc = {
