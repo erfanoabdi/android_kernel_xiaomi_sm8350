@@ -697,14 +697,12 @@ static int fts_vm_mem_lend(struct fts_ts_info *info)
 	acl_desc = fts_vm_get_acl(GH_TRUSTED_VM);
 	if (IS_ERR(acl_desc)) {
 		pr_err("Failed to get acl of IO memories for Trusted touch\n");
-		PTR_ERR(acl_desc);
 		return -EINVAL;
 	}
 
 	sgl_desc = fts_vm_get_sgl(info->vm_info);
 	if (IS_ERR(sgl_desc)) {
 		pr_err("Failed to get sgl of IO memories for Trusted touch\n");
-		PTR_ERR(sgl_desc);
 		rc = -EINVAL;
 		goto sgl_error;
 	}
