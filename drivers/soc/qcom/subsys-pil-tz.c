@@ -594,6 +594,8 @@ static int pil_init_image_trusted(struct pil_desc *pil,
 {
 	struct pil_tz_data *d = desc_to_data(pil);
 	u32 scm_ret = 0;
+	dma_addr_t mdata_phys;
+	void *mdata_buf;
 	int ret;
 
 	if (d->subsys_desc.no_auth)
@@ -603,8 +605,17 @@ static int pil_init_image_trusted(struct pil_desc *pil,
 	if (ret)
 		return ret;
 
-	scm_ret = qcom_scm_pas_init_image(d->pas_id, metadata, size);
+	/* msm-5.10 qcom_scm takes the metadata as a DMA address */
+	mdata_buf = dma_alloc_coherent(pil->dev, size, &mdata_phys, GFP_KERNEL);
+	if (!mdata_buf) {
+		scm_pas_disable_bw();
+		return -ENOMEM;
+	}
+	memcpy(mdata_buf, metadata, size);
 
+	scm_ret = qcom_scm_pas_init_image(d->pas_id, mdata_phys);
+
+	dma_free_coherent(pil->dev, size, mdata_buf, mdata_phys);
 	scm_pas_disable_bw();
 	return scm_ret;
 }
