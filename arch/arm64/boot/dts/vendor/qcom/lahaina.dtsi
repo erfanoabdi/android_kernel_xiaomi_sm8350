@@ -555,6 +555,22 @@
 			no-map;
 		};
 
+		/*
+		 * haydn bring-up: pstore in DDR that survives a warm reset into
+		 * fastboot. Free in the lahaina memory map (no fixed region
+		 * between 0x9b820000 and 0xd8800000). Read it back from
+		 * /sys/fs/pstore after the next boot (any kernel with the same
+		 * node and CONFIG_PSTORE_RAM).
+		 */
+		ramoops_mem: ramoops@b0000000 {
+			compatible = "ramoops";
+			reg = <0x0 0xb0000000 0x0 0x400000>;
+			console-size = <0x200000>;
+			pmsg-size = <0x100000>;
+			record-size = <0x40000>;
+			ecc-size = <16>;
+		};
+
 		dfps_data_memory: dfps_data_region {
 			reg = <0x0 0xe4d00000 0x0 0x0100000>;
 			label = "dfps_data_region";
