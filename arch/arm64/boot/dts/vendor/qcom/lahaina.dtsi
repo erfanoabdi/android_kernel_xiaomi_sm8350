@@ -5646,6 +5646,7 @@
 #include "lahaina-smp2p.dtsi"
 #include "lahaina-ion.dtsi"
 #include "lahaina-dma-heaps.dtsi"
+#include "lahaina-dtbo54-compat.dtsi"
 #include "msm-arm-smmu-lahaina.dtsi"
 #include "lahaina-usb.dtsi"
 #include "lahaina-coresight.dtsi"
