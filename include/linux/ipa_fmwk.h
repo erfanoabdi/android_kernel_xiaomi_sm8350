@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2018 - 2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _IPA_FMWK_H_
@@ -106,6 +107,8 @@ struct ipa_core_data {
 		void *user_data3);
 
 	int (*ipa_unregister_rmnet_ctl_cb)(void);
+	int (*ipa_get_default_aggr_time_limit)(enum ipa_client_type client,
+		u32 *default_aggr_time_limit);
 	int (*ipa_add_hdr)(struct ipa_ioc_add_hdr *hdrs);
 	int (*ipa_del_hdr)(struct ipa_ioc_del_hdr *hdls);
 	int (*ipa_get_hdr)(struct ipa_ioc_get_hdr *lookup);
@@ -120,6 +123,7 @@ struct ipa_core_data {
 	int (*ipa_disconnect_wdi_pipe)(u32 clnt_hdl);
 	int (*ipa_uc_reg_rdyCB)(struct ipa_wdi_uc_ready_params *param);
 	int (*ipa_uc_dereg_rdyCB)(void);
+
 	int (*ipa_rmnet_ll_xmit)(struct sk_buff *skb);
 
 	int (*ipa_register_rmnet_ll_cb)(
@@ -134,8 +138,8 @@ struct ipa_core_data {
 	int (*ipa_unregister_rmnet_ll_cb)(void);
 	int (*ipa_register_notifier)(void *fn_ptr);
 	int (*ipa_unregister_notifier)(void *fn_ptr);
-	int (*ipa_get_default_aggr_time_limit)(enum ipa_client_type client,
-		u32 *default_aggr_time_limit);
+	int (*ipa_add_socksv5_conn)(struct ipa_socksv5_info *info);
+	int (*ipa_del_socksv5_conn)(uint32_t handle);
 };
 
 struct ipa_usb_data {
@@ -204,6 +208,35 @@ struct ipa_wdi3_data {
 	int (*ipa_get_wdi_version)(void);
 
 	bool (*ipa_wdi_is_tx1_used)(void);
+
+	int (*ipa_wdi_get_capabilities)(struct ipa_wdi_capabilities_out_params *out);
+
+	int (*ipa_wdi_init_per_inst)(struct ipa_wdi_init_in_params *in,
+		struct ipa_wdi_init_out_params *out);
+
+	int (*ipa_wdi_cleanup_per_inst)(u32 hdl);
+
+	int (*ipa_wdi_reg_intf_per_inst)(
+		struct ipa_wdi_reg_intf_in_params *in);
+
+	int (*ipa_wdi_dereg_intf_per_inst)(const char *netdev_name, u32 hdl);
+
+	int (*ipa_wdi_conn_pipes_per_inst)(struct ipa_wdi_conn_in_params *in,
+		struct ipa_wdi_conn_out_params *out);
+
+	int (*ipa_wdi_disconn_pipes_per_inst)(u32 hdl);
+
+	int (*ipa_wdi_enable_pipes_per_inst)(u32 hdl);
+
+	int (*ipa_wdi_disable_pipes_per_inst)(u32 hdl);
+
+	int (*ipa_wdi_set_perf_profile_per_inst)(u32 hdl, struct ipa_wdi_perf_profile *profile);
+
+	int (*ipa_wdi_create_smmu_mapping_per_inst)(u32 hdl, u32 num_buffers,
+		struct ipa_wdi_buffer_info *info);
+
+	int (*ipa_wdi_release_smmu_mapping_per_inst)(u32 hdl, u32 num_buffers,
+		struct ipa_wdi_buffer_info *info);
 };
 
 struct ipa_qdss_data {
@@ -329,10 +362,6 @@ struct ipa_eth_data {
 	int (*ipa_eth_client_set_perf_profile)(struct ipa_eth_client *client,
 		struct ipa_eth_perf_profile *profile);
 
-	int (*ipa_eth_client_conn_evt)(struct ipa_ecm_msg *msg);
-
-	int (*ipa_eth_client_disconn_evt)(struct ipa_ecm_msg *msg);
-
 	enum ipa_client_type (*ipa_eth_get_ipa_client_type_from_eth_type)(
 		enum ipa_eth_client_type eth_client_type,
 		enum ipa_eth_pipe_direction dir);
@@ -357,9 +386,9 @@ int ipa_fmwk_register_ipa_mhi(const struct ipa_mhi_data *in);
 
 int ipa_fmwk_register_ipa_wigig(const struct ipa_wigig_data *in);
 
-int ipa_fmwk_register_ipa_qdss(const struct ipa_qdss_data *in);
-
 int ipa_fmwk_register_ipa_eth(const struct ipa_eth_data *in);
+
+int ipa_fmwk_register_ipa_qdss(const struct ipa_qdss_data *in);
 
 int ipa_get_default_aggr_time_limit(enum ipa_client_type client,
 	u32 *default_aggr_time_limit);
