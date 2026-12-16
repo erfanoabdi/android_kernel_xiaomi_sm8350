@@ -28,9 +28,12 @@
 #include <crypto/hash.h>
 #include <crypto/aes.h>
 #include <crypto/skcipher.h>
+#include <crypto/internal/cipher.h>
 #include <crypto/aead.h>
 #include <linux/ieee80211.h>
 #include <qdf_module.h>
+
+MODULE_IMPORT_NS(CRYPTO_INTERNAL);
 
 /* Function Definitions and Documentation */
 #define MAX_HMAC_ELEMENT_CNT 10

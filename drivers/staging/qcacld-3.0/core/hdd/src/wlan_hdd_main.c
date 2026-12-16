@@ -3858,7 +3858,8 @@ static int hdd_wlan_register_ip6_notifier(struct hdd_context *hdd_ctx)
 }
 #endif
 
-#ifdef FEATURE_RUNTIME_PM
+/* msm-5.10 has no PM QoS notifier API (removed in 5.7) */
+#if defined(FEATURE_RUNTIME_PM) && (LINUX_VERSION_CODE < KERNEL_VERSION(5, 7, 0))
 /**
  * hdd_wlan_register_pm_qos_notifier() - register PM QOS notifier
  * @hdd_ctx: Pointer to hdd context
