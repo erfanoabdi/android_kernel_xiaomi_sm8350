@@ -16,9 +16,22 @@
 #include <linux/mutex.h>
 #include <linux/of_platform.h>
 #include <linux/module.h>
+#include <linux/delay.h>
 
 #include <soc/qcom/rpmh.h>
-#include <drm/drmP.h>
+/* drmP.h is gone on 5.10, include what it used to pull in */
+#include <drm/drm_device.h>
+#include <drm/drm_drv.h>
+#include <drm/drm_file.h>
+#include <drm/drm_crtc.h>
+#include <drm/drm_bridge.h>
+#include <drm/drm_edid.h>
+#include <drm/drm_framebuffer.h>
+#include <drm/drm_ioctl.h>
+#include <drm/drm_irq.h>
+#include <drm/drm_print.h>
+#include <drm/drm_vblank.h>
+#include <drm/drm_gem.h>
 #include <drm/drm_irq.h>
 #include "sde_rsc_priv.h"
 #include "sde_dbg.h"
@@ -1118,7 +1131,7 @@ int sde_rsc_client_trigger_vote(struct sde_rsc_client *caller_client,
 			sde_power_data_bus_set_quota(&rsc->phandle,
 				i, rsc->bw_config.ab_vote[i],
 				rsc->bw_config.ib_vote[i]);
-		rpmh_flush(rsc->rpmh_dev);
+		rpmh_write_sleep_and_wake(rsc->rpmh_dev);
 	}
 
 	if (rsc->hw_ops.bwi_status &&

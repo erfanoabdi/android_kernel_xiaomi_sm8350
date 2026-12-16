@@ -39,7 +39,19 @@
 #include <linux/sizes.h>
 #include <linux/kthread.h>
 
-#include <drm/drmP.h>
+/* drmP.h is gone on 5.10, include what it used to pull in */
+#include <drm/drm_device.h>
+#include <drm/drm_drv.h>
+#include <drm/drm_file.h>
+#include <drm/drm_crtc.h>
+#include <drm/drm_bridge.h>
+#include <drm/drm_edid.h>
+#include <drm/drm_framebuffer.h>
+#include <drm/drm_ioctl.h>
+#include <drm/drm_irq.h>
+#include <drm/drm_print.h>
+#include <drm/drm_vblank.h>
+#include <drm/drm_gem.h>
 #include <drm/drm_atomic.h>
 #include <drm/drm_atomic_helper.h>
 #include <drm/drm_plane_helper.h>
@@ -866,6 +878,8 @@ struct msm_drm_private {
 
 	/* list of GEM objects: */
 	struct list_head inactive_list;
+	/* protects inactive_list: gem objects are freed without struct_mutex on 5.10 */
+	struct mutex mm_lock;
 
 	struct workqueue_struct *wq;
 
@@ -1367,8 +1381,8 @@ static inline unsigned long timeout_to_jiffies(const ktime_t *timeout)
 		remaining_jiffies = 0;
 	} else {
 		ktime_t rem = ktime_sub(*timeout, now);
-		struct timespec ts = ktime_to_timespec(rem);
-		remaining_jiffies = timespec_to_jiffies(&ts);
+		struct timespec64 ts = ktime_to_timespec64(rem);
+		remaining_jiffies = timespec64_to_jiffies(&ts);
 	}
 
 	return remaining_jiffies;

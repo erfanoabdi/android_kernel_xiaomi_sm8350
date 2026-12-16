@@ -58,7 +58,9 @@
 #include <linux/qcom_scm.h>
 #include "soc/qcom/secure_buffer.h"
 #include <linux/qtee_shmbridge.h>
-#include <linux/haven/hh_irq_lend.h>
+#include <linux/gunyah/gh_irq_lend.h>
+#include <linux/qcom-iommu-util.h>
+#include <linux/dma-map-ops.h>
 
 #define CREATE_TRACE_POINTS
 #include "sde_trace.h"
@@ -910,93 +912,6 @@ static int _sde_kms_unmap_all_splash_regions(struct sde_kms *sde_kms)
 	return ret;
 }
 
-static int _sde_kms_get_blank(struct drm_crtc_state *crtc_state,
-		struct drm_connector_state *conn_state)
-{
-	int lp_mode, blank;
-
-	if (crtc_state->active)
-		lp_mode = sde_connector_get_property(conn_state,
-							CONNECTOR_PROP_LP);
-	else
-		lp_mode = SDE_MODE_DPMS_OFF;
-
-	switch (lp_mode) {
-	case SDE_MODE_DPMS_ON:
-		blank = DRM_PANEL_BLANK_UNBLANK;
-		break;
-	case SDE_MODE_DPMS_LP1:
-	case SDE_MODE_DPMS_LP2:
-		blank = DRM_PANEL_BLANK_LP;
-		break;
-	case SDE_MODE_DPMS_OFF:
-	default:
-		blank = DRM_PANEL_BLANK_POWERDOWN;
-		break;
-	}
-
-	return blank;
-}
-
-static void _sde_kms_drm_check_dpms(struct drm_atomic_state *old_state,
-			unsigned long event)
-{
-	struct drm_connector *connector;
-	struct drm_connector_state *old_conn_state;
-	struct drm_crtc_state *old_crtc_state;
-	struct drm_crtc *crtc;
-	int i, old_mode, new_mode, old_fps, new_fps;
-
-	for_each_old_connector_in_state(old_state, connector,
-			old_conn_state, i) {
-		crtc = connector->state->crtc ? connector->state->crtc :
-			old_conn_state->crtc;
-		if (!crtc)
-			continue;
-
-		new_fps = crtc->state->mode.vrefresh;
-		new_mode = _sde_kms_get_blank(crtc->state, connector->state);
-		if (old_conn_state->crtc) {
-			old_crtc_state = drm_atomic_get_existing_crtc_state(
-					old_state, old_conn_state->crtc);
-
-			old_fps = old_crtc_state->mode.vrefresh;
-			old_mode = _sde_kms_get_blank(old_crtc_state,
-							old_conn_state);
-		} else {
-			old_fps = 0;
-			old_mode = DRM_PANEL_BLANK_POWERDOWN;
-		}
-
-		if ((old_mode != new_mode) || (old_fps != new_fps)) {
-			struct drm_panel_notifier notifier_data;
-
-			SDE_EVT32(old_mode, new_mode, old_fps, new_fps,
-				connector->panel, crtc->state->active,
-				old_conn_state->crtc, event);
-			pr_debug("change detected (power mode %d->%d, fps %d->%d)\n",
-				old_mode, new_mode, old_fps, new_fps);
-
-			/* If suspend resume and fps change are happening
-			 * at the same time, give preference to power mode
-			 * changes rather than fps change.
-			 */
-
-			if ((old_mode == new_mode) && (old_fps != new_fps))
-				new_mode = DRM_PANEL_BLANK_FPS_CHANGE;
-
-			notifier_data.data = &new_mode;
-			notifier_data.refresh_rate = new_fps;
-			notifier_data.id = connector->base.id;
-
-			if (connector->panel)
-				drm_panel_notifier_call_chain(connector->panel,
-							event, &notifier_data);
-		}
-	}
-
-}
-
 static struct drm_crtc *sde_kms_vm_get_vm_crtc(
 		struct drm_atomic_state *state)
 {
@@ -1190,7 +1105,6 @@ static void sde_kms_prepare_commit(struct msm_kms *kms,
 		vm_ops->vm_prepare_commit(sde_kms, state);
 
 end_vm:
-	_sde_kms_drm_check_dpms(state, DRM_PANEL_EARLY_EVENT_BLANK);
 end:
 	SDE_ATRACE_END("prepare_commit");
 }
@@ -1518,7 +1432,6 @@ static void sde_kms_complete_commit(struct msm_kms *kms,
 			SDE_ERROR("vm post commit failed, rc = %d\n",
 				  rc);
 	}
-	_sde_kms_drm_check_dpms(old_state, DRM_PANEL_EVENT_BLANK);
 
 	pm_runtime_put_sync(sde_kms->dev->dev);
 
@@ -3291,6 +3204,18 @@ static int _sde_kms_update_planes_for_cont_splash(struct sde_kms *sde_kms,
 	return 0;
 }
 
+/* 5.10 replaced connector->encoder_ids[] with the possible_encoders mask */
+static bool _sde_kms_conn_first_encoder_is(struct drm_connector *connector,
+		struct drm_encoder *encoder)
+{
+	struct drm_encoder *c_encoder;
+
+	drm_connector_for_each_possible_encoder(connector, c_encoder)
+		return c_encoder == encoder;
+
+	return false;
+}
+
 static int sde_kms_inform_cont_splash_res_disable(struct msm_kms *kms,
 		struct dsi_display *dsi_display)
 {
@@ -3332,8 +3257,8 @@ static int sde_kms_inform_cont_splash_res_disable(struct msm_kms *kms,
 			if (!dsi_display || !encoder) {
 				sde_conn->ops.cont_splash_res_disable
 						(sde_conn->display);
-			} else if (connector->encoder_ids[0]
-					== encoder->base.id) {
+			} else if (_sde_kms_conn_first_encoder_is(connector,
+								  encoder)) {
 				/**
 				 * This handles dual DSI
 				 * configuration where one DSI
@@ -3524,7 +3449,7 @@ static int sde_kms_cont_splash_config(struct msm_kms *kms,
 			 * ever have to support continuous splash for
 			 * external displays in MST configuration.
 			 */
-			if (connector->encoder_ids[0] == encoder->base.id)
+			if (_sde_kms_conn_first_encoder_is(connector, encoder))
 				break;
 		}
 		drm_connector_list_iter_end(&conn_iter);
@@ -3627,7 +3552,7 @@ static int sde_kms_cont_splash_config(struct msm_kms *kms,
 			 * ever have to support continuous splash for
 			 * external displays in MST configuration.
 			 */
-			if (connector->encoder_ids[0] == encoder->base.id)
+			if (_sde_kms_conn_first_encoder_is(connector, encoder))
 				break;
 		}
 
@@ -4951,7 +4876,7 @@ int sde_kms_get_io_resources(struct sde_kms *sde_kms, struct msm_io_res *io_res)
 		return rc;
 	}
 
-	rc = msm_dss_get_io_irq(pdev, &io_res->irq, HH_IRQ_LABEL_SDE);
+	rc = msm_dss_get_io_irq(pdev, &io_res->irq, GH_IRQ_LABEL_SDE);
 	if (rc) {
 		SDE_ERROR("failed to get io irq for KMS");
 		return rc;
