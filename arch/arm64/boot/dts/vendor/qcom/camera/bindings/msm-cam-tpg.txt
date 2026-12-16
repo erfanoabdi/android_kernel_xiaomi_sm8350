@@ -22,12 +22,7 @@ Required properties:
   Usage: required
   Value type: <string>
   Definition: Should specify the compatibility string for matching the
-	driver. e.g. "qcom,cam-tpg101", "qcom,cam-tpg102", "qcom,cam-tpgv1", "qcom,cam-tpg103"
-
-- phy-id
-  Usage: required
-  Value type: <u32>
-  Definition: Should specify the phy index number for csid input configuration
+	driver. e.g. "qcom,tpg101", "qcom,tpg102", "qcom,tpgv1", "qcom,tpg103"
 
 - reg-names
   Usage: required
@@ -101,11 +96,6 @@ Required properties:
   Definition: Scalable clock names to identify which clocks needs to update
 	along with source clock.
 
-- shared-clks
-  Usage: optional
-  Value type: <u32>
-  Definition: List of 0 or 1 values indicating whether shared clk or not.
-
 Example:
 cam_csiphy_tpg0: qcom,tpg0@acf6000 {
 	cell-index = <0>;
@@ -118,7 +108,6 @@ cam_csiphy_tpg0: qcom,tpg0@acf6000 {
 	camss-supply = <&cam_cc_titan_top_gdsc>;
 	interrupt-names = "tpg0";
 	interrupts = <GIC_SPI 413 IRQ_TYPE_EDGE_RISING>;
-	shared-clks = <1 0 0 0>;
 	clock-names =
 		"cphy_rx_clk_src",
 		"csiphy0_clk",

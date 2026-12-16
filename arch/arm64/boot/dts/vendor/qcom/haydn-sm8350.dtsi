@@ -18,6 +18,10 @@ And public attribution of xiaomi platforms(like venus and so and)
 		status = "disable";
 	};
 
+	touch_avddsource_vreg {
+		status = "disable";
+	};
+
 	touch_avdd_vreg: touch_avdd_vreg {
 		compatible = "regulator-fixed";
 		regulator-name = "disp_avdd_vreg";
@@ -119,6 +123,16 @@ And public attribution of xiaomi platforms(like venus and so and)
 	};
 };
 
+&qupv3_se1_spi {
+        status = "ok";
+        ir-spi@0 {
+                compatible = "ir-spi-led";
+                reg = <0>;
+                spi-max-frequency = <19200000>;
+                status = "ok";
+        };
+};
+
 &qupv3_se11_spi {
 	status = "ok";
 	pinctrl-0 = <&qupv3_se11_spi_active &ts_cs_active>;
@@ -174,7 +188,6 @@ And public attribution of xiaomi platforms(like venus and so and)
 &mdss_mdp {
 	connectors = <&smmu_sde_unsec &smmu_sde_sec &sde_wb &sde_dsi
 		&sde_rscc>;
-	qcom,sde-wakeup-with-touch;
 };
 
 &qupv3_se8_i2c {

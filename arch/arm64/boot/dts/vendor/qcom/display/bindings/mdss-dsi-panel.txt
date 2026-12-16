@@ -42,9 +42,10 @@ Required properties:
 - qcom,mdss-dsi-on-command:		A byte stream formed by multiple dcs packets base on
 					qcom dsi controller protocol.
 					byte 0: dcs data type
-					byte 1: Unused
+					byte 1: set to indicate this is an individual packet
+						 (no chain)
 					byte 2: virtual channel number
-					byte 3: Message flags
+					byte 3: expect ack from client (dcs read command)
 					byte 4: wait number of specified ms after dcs command
 						 transmitted
 					byte 5, 6: 16 bits length in network byte order
@@ -52,16 +53,16 @@ Required properties:
 - qcom,mdss-dsi-off-command:		A byte stream formed by multiple dcs packets base on
 					qcom dsi controller protocol.
 					byte 0: dcs data type
-					byte 1: Unused
+					byte 1: set to indicate this is an individual packet
+						 (no chain)
 					byte 2: virtual channel number
-					byte 3: Message flags
+					byte 3: expect ack from client (dcs read command)
 					byte 4: wait number of specified ms after dcs command
 						 transmitted
 					byte 5, 6: 16 bits length in network byte order
 					byte 7 and beyond: number byte of payload
 - qcom,mdss-dsi-post-panel-on-command:	same as "qcom,mdss-dsi-on-command" except commands are
 					sent after displaying an image.
-- qcom,platform-reset-gpio:		Specifies the reset gpio of primary display, not required for simulation panels.
 
 Note, if a short DCS packet(i.e packet with Byte 0:dcs data type as 05) mentioned in
 qcom,mdss-dsi-on-command/qcom,mdss-dsi-off-command stream fails to transmit,
@@ -70,29 +71,14 @@ then 3 options can be tried.
 				Byte 0: dcs data type = 05 (DCS short Packet)
 				Byte 0: dcs data type = 29 (DCS long Packet)
 	2. Send the packet in one burst by prepending with the next packet in packet stream
-				Byte 3 = 00 (indicates this is an individual packet)
-				Byte 3 = 40 (indicates this will be appended to the next
+				Byte 1 = 01 (indicates this is an individual packet)
+				Byte 1 = 00 (indicates this will be appended to the next
 					     individual packet in the packet stream)
 	3. Prepend a NULL packet to the short packet and send both in one burst instead of
 	   combining multiple short packets and sending them in one burst.
 
 Optional properties:
-- cell-index:                   Timing node index to help driver maintain the device tree ordering.
-- qcom,platform-sec-reset-gpio:		Specifies the reset gpio of secondary display.
-- qcom,platform-bklight-en-gpio:	Specifies the gpio for enabling backlight.
 - qcom,mdss-dsi-panel-name:		A string used as a descriptive name of the panel
-- qcom,vid-on-commands:			same as "qcom,mdss-dsi-on-command" except commands are
-						only sent for video mode.
-- qcom,vid-on-commands-state: String that specifies the ctrl state for sending panel on commands.
-					for video mode.
-					"dsi_lp_mode" = DSI low power mode (default)
-					"dsi_hs_mode" = DSI high speed mode
-- qcom,cmd-on-commands:			same as "qcom,mdss-dsi-on-command" except commands are
-					only sent for command mode.
-- qcom,cmd-on-commands-state: String that specifies the ctrl state for sending panel on commands.
-					for command mode.
-					"dsi_lp_mode" = DSI low power mode (default)
-					"dsi_hs_mode" = DSI high speed mode
 - qcom,mdss-dsi-physical-type:		A string used as a decriptive type of the panel.
 						"oled" : That indicate it's an OLED panel.
 						"lcd" : That indicate it's an LCD panel.
@@ -188,26 +174,15 @@ Optional properties:
 - qcom,dsi-supported-qsync-min-fps-list:	The fps value in this list indicates the qsync min fps
 					corresponding to the mode in the qcom,dsi-supported-dfps-list with same index.
 					qcom,dsi-supported-qsync-min-fps-list cannot be defined along with
-					qcom,mdss-dsi-qsync-min-refresh-rate. "qcom,qsync-enable" property should be
-					set along with this property.
-- qcom,qsync-mode-min-refresh-rate:	This u32 property is used to define qsync min fps per timing node instead
-					of using same qsync min fps for different timing modes. For defining qsync min
-					fps per timing node, this property should be defined in all timing nodes or else
-					to define single qsync fps for all modes,
-					"qcom,mdss-dsi-qsync-min-refresh-rate" property can be used.
-					"qcom,qsync-enable" property should be set along with this property.
-- qcom,dsi-qsync-avr-step-list:		The u32 fps values in this optional list indicate the avr step
-					requirement for qsync/AVR video mode panels. When a late frame is triggered,
-					AVR will delay the trigger to ensure the frame transfer snaps to the next step
-					interval. The step rate must be a common multiple of refresh and min-fps rates.
-					The values in this list should correspond to the dfps-list with same indeces
-					when DFPS is used, or a single value which applies to all rates.
+					qcom,mdss-dsi-qsync-min-refresh-rate.
 - qcom,min-refresh-rate:		Minimum refresh rate supported by the panel.
 - qcom,max-refresh-rate:		Maximum refresh rate supported by the panel. If max refresh
 					rate is not specified, then the frame rate of the panel in
 					qcom,mdss-dsi-panel-framerate is used.
 - qcom,dsi-dyn-clk-enable:		Boolean to indicate dsi dynamic clock switch feature
 					is supported.
+- qcom,dsi-dyn-clk-list:		An u32 array which lists all the supported dsi bit clock
+					frequencies in Hz for the given panel.
 - qcom,dsi-dyn-clk-type:		A string that specifies the sub-type for the dynamic
 					clk feature. If dyn clk type is not specified, default
 					value "legacy" is used.
@@ -266,9 +241,7 @@ Optional properties:
 - qcom,mdss-dsi-te-using-wd:		Boolean entry enables the watchdog timer support to generate the vsync signal
 					for command mode panel. By default, panel TE will be used to generate the vsync.
 - qcom,mdss-dsi-te-using-te-pin:	Boolean to specify whether using hardware vsync.
-- qcom,qsync-enable:			Boolean property to indicate if qsync is enabled/disabled.
 - qcom,mdss-dsi-qsync-min-refresh-rate: A u32 entry to specify minimum refresh rate supported by the panel to enable qsync feature.
-					"qcom,qsync-enable" property should be set along with this property.
 - qcom,mdss-dsi-qsync-on-commands:	String that specifies the commands to enable qsync feature.
 - qcom,mdss-dsi-qsync-on-commands-state: String that specifies the ctrl state for sending qsync on commands.
 					"dsi_lp_mode" = DSI low power mode (default)
@@ -472,11 +445,13 @@ Optional properties:
 					height values. This property is specified per timing node to support
 					resolution's alignment restrictions.
 - qcom,esd-check-enabled:		Boolean used to enable ESD recovery feature.
+- qcom,skip-panel-power-off:		Boolean used to skip panel power off.
 - qcom,mdss-dsi-panel-status-command:	A byte stream formed by multiple dcs packets based on
 					qcom dsi controller protocol, to read the panel status.
 					This value is used to kick in the ESD recovery.
 					byte 0: dcs data type
-					byte 1: Unused
+					byte 1: set to indicate this is an individual packet
+						 (no chain)
 					byte 2: virtual channel number
 					byte 3: expect ack from client (dcs read command)
 					byte 4: wait number of specified ms after dcs command
@@ -540,34 +515,12 @@ Optional properties:
 - qcom,mdss-dsi-post-mode-switch-on-command:		Multiple dcs packets used for turning on DSI panel
 					after panel has switch modes.
 					Refer to "qcom,mdss-dsi-on-command" section for adding commands.
-- qcom,cmd-mode-switch-out-commands:		List of commands that need to be sent
-					to panel in order to switch out command mode dynamically.
+- qcom,video-to-cmd-mode-switch-commands:	List of commands that need to be sent
+					to panel in order to switch from video mode to command mode dynamically.
 					Refer to "qcom,mdss-dsi-on-command" section for adding commands.
-- qcom,cmd-mode-switch-out-commands-state: String that specifies the ctrl state for sending command mode switch out
-					commands.
-					"dsi_lp_mode" = DSI low power mode (default)
-					"dsi_hs_mode" = DSI high speed mode
-- qcom,cmd-mode-switch-in-commands:		List of commands that need to be sent
-					to panel in order to switch in command mode dynamically.
+- qcom,cmd-to-video-mode-switch-commands:	List of commands that need to be sent
+					to panel in order to switch from command mode to video mode dynamically.
 					Refer to "qcom,mdss-dsi-on-command" section for adding commands.
-- qcom,cmd-mode-switch-in-commands-state: String that specifies the ctrl state for sending command mode switch in
-					commands.
-					"dsi_lp_mode" = DSI low power mode (default)
-					"dsi_hs_mode" = DSI high speed mode
-- qcom,video-mode-switch-out-commands:		List of commands that need to be sent
-					to panel in order to switch out video mode dynamically.
-					Refer to "qcom,mdss-dsi-on-command" section for adding commands.
-- qcom,video-mode-switch-out-commands-state: String that specifies the ctrl state for sending video mode switch out
-					commands.
-					"dsi_lp_mode" = DSI low power mode (default)
-					"dsi_hs_mode" = DSI high speed mode
-- qcom,video-mode-switch-in-commands:		List of commands that need to be sent
-					to panel in order to switch in video mode dynamically.
-					Refer to "qcom,mdss-dsi-on-command" section for adding commands.
-- qcom,video-mode-switch-in-commands-state: String that specifies the ctrl state for sending video mode switch in
-					commands.
-					"dsi_lp_mode" = DSI low power mode (default)
-					"dsi_hs_mode" = DSI high speed mode
 - qcom,send-pps-before-switch:		Boolean propety to indicate when PPS commands should be sent,
 					either before or after switch commands during dynamic resolution
 					switch in DSC panels. If the property is not present, the default
@@ -647,6 +600,13 @@ Optional properties:
 					to identify the default topology for the
 					display. The first set is indexed by the
 					value 0.
+- qcom,dsi-panel-gpio-address:		An u32 pair consisting of base address of the
+					TLMM register space and size of each GPIO pin.
+- qcom,dsi-panel-gpio-pins:		An u32 array consisting of all the GPIO pins used
+					for driving the DSI host and the panels
+					connected to the host.
+- qcom,dsi-panel-gpio-names:		A string array consisting of names of all the
+					GPIO pins used for driving the DSI host and panels.
 - qcom,mdss-dsi-ext-bridge-mode:	External bridge chip is connected instead of panel.
 - qcom,mdss-dsi-dma-schedule-line:	An integer value indicates the line number after vertical active
 					region for video mode panels and line number after TE for command mode
@@ -685,11 +645,6 @@ Additional properties added to the second level nodes that represent timings pro
 					commands.
 					"dsi_lp_mode" = DSI low power mode (default)
 					"dsi_hs_mode" = DSI high speed mode
-- qcom,dsi-dyn-clk-list:                An u32 array of all the supported dsi bit clock
-                                        frequencies in Hz for the given mode, listed in
-                                        order of preference.
-- qcom,disable-rsc-solver:              Timing node property to dynamically disable RSC solver for
-                                        high FPS usecase due to lower bitclk rate.
 
 Note, if a given optional qcom,* binding is not present, then the driver will configure
 the default values specified.
@@ -749,7 +704,6 @@ Example:
 		qcom,mdss-dsi-te-check-enable;
 		qcom,mdss-dsi-te-using-wd;
 		qcom,mdss-dsi-te-using-te-pin;
-		qcom,qsync-enable;
 		qcom,mdss-dsi-qsync-min-refresh-rate = <30>;
 		qcom,mdss-dsi-te-dcs-command = <1>;
 		qcom,mdss-dsi-wr-mem-continue = <0x3c>;
@@ -792,7 +746,6 @@ Example:
 		qcom,mdss-dsi-pan-fps-update = "dfps_suspend_resume_mode";
 		qcom,dsi-supported-dfps-list = <30 45 60>;
 		qcom,dsi-supported-qsync-min-fps-list = <30 40 55>;
-		qcom,dsi-qsync-avr-step-list = <0 360 660>;
 		qcom,min-refresh-rate = <30>;
 		qcom,max-refresh-rate = <60>;
 		qcom,mdss-dsi-bl-pmic-bank-select = <0>;
@@ -842,16 +795,14 @@ Example:
 		qcom,mdss-dsi-force-clock-lane-hs;
 		qcom,compression-mode = "dsc";
 		qcom,adjust-timer-wakeup-ms = <1>;
-		qcom,platform-reset-gpio = <&tlmm 0 0>;
 
-		qcom,dsi-dyn-clk-enable;
-		qcom,dsi-dyn-clk-type = "constant-fps-adjust-hfp";
+		qcom,dsi-panel-gpio-address = <0x0F100000 0x1000>;
+		qcom,dsi-panel-gpio-pins = <12 24 82>;
+		qcom,dsi-panel-gpio-names = "reg-gpio", "reset-gpio", "platform-te-gpio";
 
 		qcom,mdss-dsi-display-timings {
 			wqhd {
-				cell-index = <0>;
 				qcom,mdss-dsi-cmd-mode;
-				qcom,mdss-dsi-video-mode;
 				qcom,mdss-dsi-timing-default;
 				qcom,mdss-dsi-panel-width = <720>;
 				qcom,mdss-dsi-panel-height = <2560>;
@@ -875,25 +826,10 @@ Example:
 					29 00 00 00 00 00 02 B0 04
 					29 00 00 00 00 00 02 F1 00];
 				qcom,mdss-dsi-timing-switch-command-state = "dsi_lp_mode";
-				qcom,qsync-mode-min-refresh-rate = <48>;
 				qcom,mdss-dsi-qsync-on-commands = [15 01 00 00 00 00 02 51 00];
 				qcom,mdss-dsi-qsync-on-commands-state = "dsi_hs_mode";
 				qcom,mdss-dsi-qsync-off-commands = [15 01 00 00 00 00 02 51 00];
 				qcom,mdss-dsi-qsync-off-commands-state = "dsi_hs_mode";
-				qcom,video-mode-switch-out-commands = [
-					39 01 00 00 00 00 06 b2 00 5d 04 80 49];
-				qcom,video-mode-switch-out-commands-state = "dsi_lp_mode";
-				qcom,video-mode-switch-in-commands = [
-					 39 01 00 00 00 00 06 b2 00 5d 04 80 40];
-				qcom,video-mode-switch-in-commands-state = "dsi_lp_mode";
-				qcom,cmd-mode-switch-in-commands = [
-					39 01 00 00 00 00 06 b2 00 5d 04 80 42];
-				qcom,cmd-mode-switch-in-commands-state = "dsi_lp_mode";
-				qcom,cmd-mode-switch-out-commands = [
-					39 01 00 00 00 00 06 b2 00 5d 01 02 50];
-				qcom,cmd-mode-switch-out-commands-state = "dsi_lp_mode";
-
-				qcom,dsi-dyn-clk-list = <524637388 525735938 528842882>;
 
 				qcom,mdss-dsc-slice-height = <16>;
 				qcom,mdss-dsc-slice-width = <360>;

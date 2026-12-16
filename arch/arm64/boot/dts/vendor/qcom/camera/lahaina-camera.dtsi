@@ -23,7 +23,6 @@
 		csi-vdd-1p2-supply = <&pm8350_l6>;
 		csi-vdd-0p9-supply = <&pm8350_l5>;
 		rgltr-cntrl-support;
-		rgltr-enable-sync = <1>;
 		regulator-names = "gdscr", "csi-vdd-1p2", "csi-vdd-0p9";
 		rgltr-min-voltage = <0 1200000 880000>;
 		rgltr-max-voltage = <0 1208000 888000>;
@@ -55,7 +54,6 @@
 		csi-vdd-1p2-supply = <&pm8350_l6>;
 		csi-vdd-0p9-supply = <&pm8350_l5>;
 		rgltr-cntrl-support;
-		rgltr-enable-sync = <1>;
 		regulator-names = "gdscr", "csi-vdd-1p2", "csi-vdd-0p9";
 		rgltr-min-voltage = <0 1200000 880000>;
 		rgltr-max-voltage = <0 1208000 888000>;
@@ -88,7 +86,6 @@
 		csi-vdd-1p2-supply = <&pm8350_l6>;
 		csi-vdd-0p9-supply = <&pm8350_l5>;
 		rgltr-cntrl-support;
-		rgltr-enable-sync = <1>;
 		regulator-names = "gdscr", "csi-vdd-1p2", "csi-vdd-0p9";
 		rgltr-min-voltage = <0 1200000 880000>;
 		rgltr-max-voltage = <0 1208000 888000>;
@@ -120,7 +117,6 @@
 		csi-vdd-1p2-supply = <&pm8350_l6>;
 		csi-vdd-0p9-supply = <&pm8350_l5>;
 		rgltr-cntrl-support;
-		rgltr-enable-sync = <1>;
 		regulator-names = "gdscr", "csi-vdd-1p2", "csi-vdd-0p9";
 		rgltr-min-voltage = <0 1200000 880000>;
 		rgltr-max-voltage = <0 1208000 888000>;
@@ -152,7 +148,6 @@
 		csi-vdd-1p2-supply = <&pm8350_l6>;
 		csi-vdd-0p9-supply = <&pm8350_l5>;
 		rgltr-cntrl-support;
-		rgltr-enable-sync = <1>;
 		regulator-names = "gdscr", "csi-vdd-1p2", "csi-vdd-0p9";
 		rgltr-min-voltage = <0 1200000 880000>;
 		rgltr-max-voltage = <0 1208000 888000>;
@@ -184,7 +179,6 @@
 		csi-vdd-1p2-supply = <&pm8350_l6>;
 		csi-vdd-0p9-supply = <&pm8350_l5>;
 		rgltr-cntrl-support;
-		rgltr-enable-sync = <1>;
 		regulator-names = "gdscr", "csi-vdd-1p2", "csi-vdd-0p9";
 		rgltr-min-voltage = <0 1200000 880000>;
 		rgltr-max-voltage = <0 1208000 888000>;
@@ -289,7 +283,7 @@
 			hw-thd-dat = <16>;
 			hw-thd-sta = <15>;
 			hw-tbuf = <24>;
-			hw-scl-stretch-en = <0>;
+			hw-scl-stretch-en = <1>;
 			hw-trdhld = <3>;
 			hw-tsp = <3>;
 			cci-clk-src = <37500000>;
@@ -382,7 +376,7 @@
 			hw-thd-dat = <16>;
 			hw-thd-sta = <15>;
 			hw-tbuf = <24>;
-			hw-scl-stretch-en = <0>;
+			hw-scl-stretch-en = <1>;
 			hw-trdhld = <3>;
 			hw-tsp = <3>;
 			cci-clk-src = <37500000>;
@@ -729,18 +723,18 @@
 					<CAM_CPAS_TRAFFIC_MERGE_SUM>;
 				};
 
-				level1_rt0_wr2: level1-rt0-wr2 {
+				level1_rt0_rd0: level1-rt0-rd0 {
 					cell-index = <10>;
-					node-name = "level1-rt0-wr2";
-					parent-node = <&level2_rt0_wr>;
+					node-name = "level1-rt0-rd0";
+					parent-node = <&level2_rt0_rd>;
 					traffic-merge-type =
 					<CAM_CPAS_TRAFFIC_MERGE_SUM>;
 				};
 
-				level1_rt0_rd0: level1-rt0-rd0 {
+				level1_rt0_wr2: level1-rt0-wr2 {
 					cell-index = <11>;
-					node-name = "level1-rt0-rd0";
-					parent-node = <&level2_rt0_rd>;
+					node-name = "level1-rt0-wr2";
+					parent-node = <&level2_rt0_wr>;
 					traffic-merge-type =
 					<CAM_CPAS_TRAFFIC_MERGE_SUM>;
 				};
@@ -753,16 +747,8 @@
 					<CAM_CPAS_TRAFFIC_MERGE_SUM>;
 				};
 
-				level1_rt0_wr4: level1-rt0-wr4 {
-					cell-index = <13>;
-					node-name = "level1-rt0-wr4";
-					parent-node = <&level2_rt0_wr>;
-					traffic-merge-type =
-					<CAM_CPAS_TRAFFIC_MERGE_SUM>;
-				};
-
 				level1_nrt0_wr0: level1-nrt0-wr0 {
-					cell-index = <14>;
+					cell-index = <13>;
 					node-name = "level1-nrt0-wr0";
 					parent-node = <&level2_nrt0_wr>;
 					traffic-merge-type =
@@ -770,7 +756,7 @@
 				};
 
 				level1_nrt0_rd0: level1-nrt0-rd0 {
-					cell-index = <15>;
+					cell-index = <14>;
 					node-name = "level1-nrt0-rd0";
 					parent-node = <&level2_nrt0_rd>;
 					traffic-merge-type =
@@ -778,7 +764,7 @@
 				};
 
 				level1_nrt0_wr1: level1-nrt0-wr1 {
-					cell-index = <16>;
+					cell-index = <15>;
 					node-name = "level1-nrt0-wr1";
 					parent-node = <&level2_nrt0_wr>;
 					traffic-merge-type =
@@ -786,7 +772,7 @@
 				};
 
 				level1_nrt0_rd1: level1-nrt0-rd1 {
-					cell-index = <17>;
+					cell-index = <16>;
 					node-name = "level1-nrt0-rd2";
 					parent-node = <&level2_nrt0_rd>;
 					traffic-merge-type =
@@ -797,9 +783,24 @@
 			level0-nodes {
 				level-index = <0>;
 				ife2_ubwc_stats_wr: ife2-ubwc-stats-wr {
-					cell-index = <18>;
+					cell-index = <17>;
 					node-name = "ife2-ubwc-stats-wr";
 					client-name = "ife2";
+					traffic-data =
+					<CAM_CPAS_PATH_DATA_IFE_UBWC_STATS>;
+					traffic-transaction-type =
+					<CAM_CPAS_TRANSACTION_WRITE>;
+					constituent-paths =
+					<CAM_CPAS_PATH_DATA_IFE_VID
+					CAM_CPAS_PATH_DATA_IFE_DISP
+					CAM_CPAS_PATH_DATA_IFE_STATS>;
+					parent-node = <&level2_rt0_wr>;
+				};
+
+				ife0_ubwc_stats_wr: ife0-ubwc-stats-wr {
+					cell-index = <18>;
+					node-name = "ife0-ubwc-stats-wr";
+					client-name = "ife0";
 					traffic-data =
 					<CAM_CPAS_PATH_DATA_IFE_UBWC_STATS>;
 					traffic-transaction-type =
@@ -811,23 +812,8 @@
 					parent-node = <&level1_rt0_wr0>;
 				};
 
-				ife0_ubwc_stats_wr: ife0-ubwc-stats-wr {
-					cell-index = <19>;
-					node-name = "ife0-ubwc-stats-wr";
-					client-name = "ife0";
-					traffic-data =
-					<CAM_CPAS_PATH_DATA_IFE_UBWC_STATS>;
-					traffic-transaction-type =
-					<CAM_CPAS_TRANSACTION_WRITE>;
-					constituent-paths =
-					<CAM_CPAS_PATH_DATA_IFE_VID
-					CAM_CPAS_PATH_DATA_IFE_DISP
-					CAM_CPAS_PATH_DATA_IFE_STATS>;
-					parent-node = <&level1_rt0_wr1>;
-				};
-
 				ife1_ubwc_stats_wr: ife1-ubwc-stats-wr {
-					cell-index = <20>;
+					cell-index = <19>;
 					node-name = "ife1-ubwc-stats-wr";
 					client-name = "ife1";
 					traffic-data =
@@ -838,11 +824,11 @@
 					<CAM_CPAS_PATH_DATA_IFE_VID
 					CAM_CPAS_PATH_DATA_IFE_DISP
 					CAM_CPAS_PATH_DATA_IFE_STATS>;
-					parent-node = <&level1_rt0_wr1>;
+					parent-node = <&level1_rt0_wr0>;
 				};
 
 				ife0_linear_pdaf_wr: ife0-linear-pdaf-wr {
-					cell-index = <21>;
+					cell-index = <20>;
 					node-name = "ife0-linear-pdaf-wr";
 					client-name = "ife0";
 					traffic-data =
@@ -852,11 +838,11 @@
 					constituent-paths =
 					<CAM_CPAS_PATH_DATA_IFE_LINEAR
 					CAM_CPAS_PATH_DATA_IFE_PDAF>;
-					parent-node = <&level1_rt0_wr2>;
+					parent-node = <&level1_rt0_wr1>;
 				};
 
 				ife1_linear_pdaf_wr: ife1-linear-pdaf-wr {
-					cell-index = <22>;
+					cell-index = <21>;
 					node-name = "ife1-linear-pdaf-wr";
 					client-name = "ife1";
 					traffic-data =
@@ -866,11 +852,11 @@
 					constituent-paths =
 					<CAM_CPAS_PATH_DATA_IFE_LINEAR
 					CAM_CPAS_PATH_DATA_IFE_PDAF>;
-					parent-node = <&level1_rt0_wr2>;
+					parent-node = <&level1_rt0_wr1>;
 				};
 
 				ife2_linear_pdaf_wr: ife2-linear-pdaf-wr {
-					cell-index = <23>;
+					cell-index = <22>;
 					node-name = "ife2-linear-pdaf-wr";
 					client-name = "ife2";
 					traffic-data =
@@ -880,11 +866,11 @@
 					constituent-paths =
 					<CAM_CPAS_PATH_DATA_IFE_LINEAR
 					CAM_CPAS_PATH_DATA_IFE_PDAF>;
-					parent-node = <&level1_rt0_wr2>;
+					parent-node = <&level1_rt0_wr1>;
 				};
 
 				ife3_rdi_all_wr: ife3-rdi-all-wr {
-					cell-index = <24>;
+					cell-index = <23>;
 					node-name = "ife3-rdi-all-wr";
 					client-name = "ife3";
 					traffic-data =
@@ -896,11 +882,11 @@
 					CAM_CPAS_PATH_DATA_IFE_RDI1
 					CAM_CPAS_PATH_DATA_IFE_RDI2
 					CAM_CPAS_PATH_DATA_IFE_RDI3>;
-					parent-node = <&level1_rt0_wr2>;
+					parent-node = <&level1_rt0_wr1>;
 				};
 
 				ife0_rdi_all_rd: ife0-rdi-all-rd {
-					cell-index = <25>;
+					cell-index = <24>;
 					node-name = "ife0-rdi-all-rd";
 					client-name = "ife0";
 					traffic-data =
@@ -916,7 +902,7 @@
 				};
 
 				ife1_rdi_all_rd: ife1-rdi-all-rd {
-					cell-index = <26>;
+					cell-index = <25>;
 					node-name = "ife1-rdi-all-rd";
 					client-name = "ife1";
 					traffic-data =
@@ -932,7 +918,7 @@
 				};
 
 				ife2_rdi_all_rd: ife2-rdi-all-rd {
-					cell-index = <27>;
+					cell-index = <26>;
 					node-name = "ife2-rdi-all-rd";
 					client-name = "ife2";
 					traffic-data =
@@ -948,7 +934,7 @@
 				};
 
 				custom0_rd: custom0-rd {
-					cell-index = <28>;
+					cell-index = <27>;
 					node-name = "custom0-rd";
 					client-name = "custom0";
 					traffic-data =
@@ -959,7 +945,7 @@
 				};
 
 				custom1_rd: custom1-rd {
-					cell-index = <29>;
+					cell-index = <28>;
 					node-name = "custom1-rd";
 					client-name = "custom1";
 					traffic-data =
@@ -970,7 +956,7 @@
 				};
 
 				ife2_rdi_pixel_raw_wr: ife2-rdi-pixel-raw-wr {
-					cell-index = <30>;
+					cell-index = <29>;
 					node-name = "ife2-rdi-pixel-raw-wr";
 					client-name = "ife2";
 					traffic-data =
@@ -982,11 +968,11 @@
 					CAM_CPAS_PATH_DATA_IFE_RDI1
 					CAM_CPAS_PATH_DATA_IFE_RDI2
 					CAM_CPAS_PATH_DATA_IFE_PIXEL_RAW>;
-					parent-node = <&level1_rt0_wr3>;
+					parent-node = <&level1_rt0_wr2>;
 				};
 
 				ife4_rdi_all_wr: ife4-rdi-all-wr {
-					cell-index = <31>;
+					cell-index = <30>;
 					node-name = "ife4-rdi-all-wr";
 					client-name = "ife4";
 					traffic-data =
@@ -998,21 +984,21 @@
 					CAM_CPAS_PATH_DATA_IFE_RDI1
 					CAM_CPAS_PATH_DATA_IFE_RDI2
 					CAM_CPAS_PATH_DATA_IFE_RDI3>;
-					parent-node = <&level1_rt0_wr3>;
+					parent-node = <&level1_rt0_wr2>;
 				};
 
 				custom1_wr: custom1-wr {
-					cell-index = <32>;
+					cell-index = <31>;
 					node-name = "custom1-wr";
 					client-name = "custom1";
 					traffic-data = <CAM_CPAS_PATH_DATA_ALL>;
 					traffic-transaction-type =
 					<CAM_CPAS_TRANSACTION_WRITE>;
-					parent-node = <&level1_rt0_wr3>;
+					parent-node = <&level1_rt0_wr2>;
 				};
 
 				ife0_rdi_pixel_raw_wr: ife0-rdi-pixel-raw-wr {
-					cell-index = <33>;
+					cell-index = <32>;
 					node-name = "ife0-rdi-pixel-raw-wr";
 					client-name = "ife0";
 					traffic-data =
@@ -1024,11 +1010,11 @@
 					CAM_CPAS_PATH_DATA_IFE_RDI1
 					CAM_CPAS_PATH_DATA_IFE_RDI2
 					CAM_CPAS_PATH_DATA_IFE_PIXEL_RAW>;
-					parent-node = <&level1_rt0_wr4>;
+					parent-node = <&level1_rt0_wr3>;
 				};
 
 				ife1_rdi_pixel_raw_wr: ife1-rdi-pixel-raw-wr {
-					cell-index = <34>;
+					cell-index = <33>;
 					node-name = "ife1-rdi-pixel-raw-wr";
 					client-name = "ife1";
 					traffic-data =
@@ -1040,21 +1026,21 @@
 					CAM_CPAS_PATH_DATA_IFE_RDI1
 					CAM_CPAS_PATH_DATA_IFE_RDI2
 					CAM_CPAS_PATH_DATA_IFE_PIXEL_RAW>;
-					parent-node = <&level1_rt0_wr4>;
+					parent-node = <&level1_rt0_wr3>;
 				};
 
 				custom0_wr: custom0-wr {
-					cell-index = <35>;
+					cell-index = <34>;
 					node-name = "custom0-wr";
 					client-name = "custom0";
 					traffic-data = <CAM_CPAS_PATH_DATA_ALL>;
 					traffic-transaction-type =
 					<CAM_CPAS_TRANSACTION_WRITE>;
-					parent-node = <&level1_rt0_wr4>;
+					parent-node = <&level1_rt0_wr3>;
 				};
 
 				ipe0_all_wr: ipe0-all-wr {
-					cell-index = <36>;
+					cell-index = <35>;
 					node-name = "ipe0-all-wr";
 					client-name = "ipe0";
 					traffic-data = <CAM_CPAS_PATH_DATA_ALL>;
@@ -1068,7 +1054,7 @@
 				};
 
 				bps0_all_wr: bps0-all-wr {
-					cell-index = <37>;
+					cell-index = <36>;
 					node-name = "bps0-all-wr";
 					client-name = "bps0";
 					traffic-data = <CAM_CPAS_PATH_DATA_ALL>;
@@ -1078,7 +1064,7 @@
 				};
 
 				ipe0_ref_rd: ipe0-ref-rd {
-					cell-index = <38>;
+					cell-index = <37>;
 					node-name = "ipe0-ref-rd";
 					client-name = "ipe0";
 					traffic-data =
@@ -1089,7 +1075,7 @@
 				};
 
 				bps0_all_rd: bps0-all-rd {
-					cell-index = <39>;
+					cell-index = <38>;
 					node-name = "bps0-all-rd";
 					client-name = "bps0";
 					traffic-data = <CAM_CPAS_PATH_DATA_ALL>;
@@ -1099,7 +1085,7 @@
 				};
 
 				ipe0_in_rd: ipe0-in-rd {
-					cell-index = <40>;
+					cell-index = <39>;
 					node-name = "ipe0-in-rd";
 					client-name = "ipe0";
 					traffic-data =
@@ -1110,7 +1096,7 @@
 				};
 
 				jpeg_enc0_all_wr: jpeg-enc0-all-wr {
-					cell-index = <41>;
+					cell-index = <40>;
 					node-name = "jpeg-enc0-all-wr";
 					client-name = "jpeg-enc0";
 					traffic-data = <CAM_CPAS_PATH_DATA_ALL>;
@@ -1120,7 +1106,7 @@
 				};
 
 				jpeg_dma0_all_wr: jpeg-dma0-all-wr {
-					cell-index = <42>;
+					cell-index = <41>;
 					node-name = "jpeg-dma0-all-wr";
 					client-name = "jpeg-dma0";
 					traffic-data = <CAM_CPAS_PATH_DATA_ALL>;
@@ -1130,7 +1116,7 @@
 				};
 
 				jpeg_enc0_all_rd: jpeg-enc0-all-rd {
-					cell-index = <43>;
+					cell-index = <42>;
 					node-name = "jpeg-enc0-all-rd";
 					client-name = "jpeg-enc0";
 					traffic-data = <CAM_CPAS_PATH_DATA_ALL>;
@@ -1140,7 +1126,7 @@
 				};
 
 				jpeg_dma0_all_rd: jpeg-dma0-all-rd {
-					cell-index = <44>;
+					cell-index = <43>;
 					node-name = "jpeg-dma0-all-rd";
 					client-name = "jpeg-dma0";
 					traffic-data = <CAM_CPAS_PATH_DATA_ALL>;
@@ -1150,7 +1136,7 @@
 				};
 
 				cpas_cdm0_all_rd: cpas-cdm0-all-rd {
-					cell-index = <45>;
+					cell-index = <44>;
 					node-name = "cpas-cdm0-all-rd";
 					client-name = "cpas-cdm0";
 					traffic-data = <CAM_CPAS_PATH_DATA_ALL>;
@@ -1160,7 +1146,7 @@
 				};
 
 				icp0_all_rd: icp0-all-rd {
-					cell-index = <46>;
+					cell-index = <45>;
 					node-name = "icp0-all-rd";
 					client-name = "icp0";
 					traffic-data = <CAM_CPAS_PATH_DATA_ALL>;
@@ -1323,7 +1309,9 @@
 		clock-names =
 			"ife_csid_clk_src",
 			"ife_csid_clk",
+			"cphy_rx_clk_src",
 			"ife_cphy_rx_clk",
+			"ife_clk_src",
 			"ife_clk",
 			"ife_0_areg",
 			"ife_0_ahb",
@@ -1331,17 +1319,19 @@
 		clocks =
 			<&clock_camcc CAM_CC_IFE_0_CSID_CLK_SRC>,
 			<&clock_camcc CAM_CC_IFE_0_CSID_CLK>,
+			<&clock_camcc CAM_CC_CPHY_RX_CLK_SRC>,
 			<&clock_camcc CAM_CC_IFE_0_CPHY_RX_CLK>,
+			<&clock_camcc CAM_CC_IFE_0_CLK_SRC>,
 			<&clock_camcc CAM_CC_IFE_0_CLK>,
 			<&clock_camcc CAM_CC_IFE_0_AREG_CLK>,
 			<&clock_camcc CAM_CC_IFE_0_AHB_CLK>,
 			<&clock_camcc CAM_CC_IFE_0_AXI_CLK>;
 		clock-rates =
-			<400000000 0 0 0 0 0 0>,
-			<400000000 0 0 0 0 0 0>,
-			<400000000 0 0 0 0 0 0>,
-			<400000000 0 0 0 0 0 0>,
-			<400000000 0 0 0 0 0 0>;
+			<400000000 0 400000000 0 338000000 0 0 0 0>,
+			<400000000 0 400000000 0 475000000 0 0 0 0>,
+			<400000000 0 400000000 0 600000000 0 0 0 0>,
+			<400000000 0 400000000 0 720000000 0 0 0 0>,
+			<400000000 0 400000000 0 720000000 0 0 0 0>;
 		clock-cntl-level = "lowsvs", "svs", "svs_l1", "nominal",
 			"turbo";
 		src-clock-name = "ife_csid_clk_src";
@@ -1405,7 +1395,9 @@
 		clock-names =
 			"ife_csid_clk_src",
 			"ife_csid_clk",
+			"cphy_rx_clk_src",
 			"ife_cphy_rx_clk",
+			"ife_clk_src",
 			"ife_clk",
 			"ife_1_areg",
 			"ife_1_ahb",
@@ -1413,17 +1405,19 @@
 		clocks =
 			<&clock_camcc CAM_CC_IFE_1_CSID_CLK_SRC>,
 			<&clock_camcc CAM_CC_IFE_1_CSID_CLK>,
+			<&clock_camcc CAM_CC_CPHY_RX_CLK_SRC>,
 			<&clock_camcc CAM_CC_IFE_1_CPHY_RX_CLK>,
+			<&clock_camcc CAM_CC_IFE_1_CLK_SRC>,
 			<&clock_camcc CAM_CC_IFE_1_CLK>,
 			<&clock_camcc CAM_CC_IFE_1_AREG_CLK>,
 			<&clock_camcc CAM_CC_IFE_1_AHB_CLK>,
 			<&clock_camcc CAM_CC_IFE_1_AXI_CLK>;
 		clock-rates =
-			<400000000 0 0 0 0 0 0>,
-			<400000000 0 0 0 0 0 0>,
-			<400000000 0 0 0 0 0 0>,
-			<400000000 0 0 0 0 0 0>,
-			<400000000 0 0 0 0 0 0>;
+			<400000000 0 400000000 0 338000000 0 0 0 0>,
+			<400000000 0 400000000 0 475000000 0 0 0 0>,
+			<400000000 0 400000000 0 600000000 0 0 0 0>,
+			<400000000 0 400000000 0 720000000 0 0 0 0>,
+			<400000000 0 400000000 0 720000000 0 0 0 0>;
 		clock-cntl-level = "lowsvs", "svs", "svs_l1", "nominal",
 			"turbo";
 		src-clock-name = "ife_csid_clk_src";
@@ -1487,7 +1481,9 @@
 		clock-names =
 			"ife_csid_clk_src",
 			"ife_csid_clk",
+			"cphy_rx_clk_src",
 			"ife_cphy_rx_clk",
+			"ife_clk_src",
 			"ife_clk",
 			"ife_2_areg",
 			"ife_2_ahb",
@@ -1495,17 +1491,19 @@
 		clocks =
 			<&clock_camcc CAM_CC_IFE_2_CSID_CLK_SRC>,
 			<&clock_camcc CAM_CC_IFE_2_CSID_CLK>,
+			<&clock_camcc CAM_CC_CPHY_RX_CLK_SRC>,
 			<&clock_camcc CAM_CC_IFE_2_CPHY_RX_CLK>,
+			<&clock_camcc CAM_CC_IFE_2_CLK_SRC>,
 			<&clock_camcc CAM_CC_IFE_2_CLK>,
 			<&clock_camcc CAM_CC_IFE_2_AREG_CLK>,
 			<&clock_camcc CAM_CC_IFE_2_AHB_CLK>,
 			<&clock_camcc CAM_CC_IFE_2_AXI_CLK>;
 		clock-rates =
-			<400000000 0 0 0 0 0 0>,
-			<400000000 0 0 0 0 0 0>,
-			<400000000 0 0 0 0 0 0>,
-			<400000000 0 0 0 0 0 0>,
-			<400000000 0 0 0 0 0 0>;
+			<400000000 0 400000000 0 338000000 0 0 0 0>,
+			<400000000 0 400000000 0 475000000 0 0 0 0>,
+			<400000000 0 400000000 0 600000000 0 0 0 0>,
+			<400000000 0 400000000 0 720000000 0 0 0 0>,
+			<400000000 0 400000000 0 720000000 0 0 0 0>;
 		clock-cntl-level = "lowsvs", "svs", "svs_l1", "nominal",
 			"turbo";
 		src-clock-name = "ife_csid_clk_src";
@@ -1565,21 +1563,25 @@
 		clock-names =
 			"ife_csid_clk_src",
 			"ife_csid_clk",
+			"cphy_rx_clk_src",
 			"ife_cphy_rx_clk",
+			"ife_clk_src",
 			"ife_lite_ahb",
 			"ife_clk";
 		clocks =
 			<&clock_camcc CAM_CC_IFE_LITE_CSID_CLK_SRC>,
 			<&clock_camcc CAM_CC_IFE_LITE_CSID_CLK>,
+			<&clock_camcc CAM_CC_CPHY_RX_CLK_SRC>,
 			<&clock_camcc CAM_CC_IFE_LITE_CPHY_RX_CLK>,
+			<&clock_camcc CAM_CC_IFE_LITE_CLK_SRC>,
 			<&clock_camcc CAM_CC_IFE_LITE_AHB_CLK>,
 			<&clock_camcc CAM_CC_IFE_LITE_CLK>;
 		clock-rates =
-			<400000000 0 0 0 0>,
-			<400000000 0 0 0 0>,
-			<400000000 0 0 0 0>,
-			<400000000 0 0 0 0>,
-			<400000000 0 0 0 0>;
+			<400000000 0 0 0 400000000 0 0>,
+			<400000000 0 0 0 480000000 0 0>,
+			<400000000 0 0 0 480000000 0 0>,
+			<400000000 0 0 0 480000000 0 0>,
+			<400000000 0 0 0 480000000 0 0>;
 		clock-cntl-level = "lowsvs", "svs", "svs_l1", "nominal",
 			"turbo";
 		src-clock-name = "ife_csid_clk_src";
@@ -1634,21 +1636,25 @@
 		clock-names =
 			"ife_csid_clk_src",
 			"ife_csid_clk",
+			"cphy_rx_clk_src",
 			"ife_cphy_rx_clk",
+			"ife_clk_src",
 			"ife_lite_ahb",
 			"ife_clk";
 		clocks =
 			<&clock_camcc CAM_CC_IFE_LITE_CSID_CLK_SRC>,
 			<&clock_camcc CAM_CC_IFE_LITE_CSID_CLK>,
+			<&clock_camcc CAM_CC_CPHY_RX_CLK_SRC>,
 			<&clock_camcc CAM_CC_IFE_LITE_CPHY_RX_CLK>,
+			<&clock_camcc CAM_CC_IFE_LITE_CLK_SRC>,
 			<&clock_camcc CAM_CC_IFE_LITE_AHB_CLK>,
 			<&clock_camcc CAM_CC_IFE_LITE_CLK>;
 		clock-rates =
-			<400000000 0 0 0 0>,
-			<400000000 0 0 0 0>,
-			<400000000 0 0 0 0>,
-			<400000000 0 0 0 0>,
-			<400000000 0 0 0 0>;
+			<400000000 0 0 0 400000000 0 0>,
+			<400000000 0 0 0 480000000 0 0>,
+			<400000000 0 0 0 480000000 0 0>,
+			<400000000 0 0 0 480000000 0 0>,
+			<400000000 0 0 0 480000000 0 0>;
 		clock-cntl-level = "lowsvs", "svs", "svs_l1", "nominal",
 			"turbo";
 		src-clock-name = "ife_csid_clk_src";
@@ -1875,10 +1881,11 @@
 
 	cam_jpeg_enc: qcom,jpegenc {
 		cell-index = <0>;
-		compatible = "qcom,cam_jpeg_enc";
-		reg-names = "jpege_hw";
-		reg = <0xac53000 0x4000>;
-		reg-cam-base = <0x53000>;
+		compatible = "qcom,cam_jpeg_enc_580";
+		reg-names = "jpege_hw","cam_camnoc";
+		reg = <0xac53000 0x4000>,
+			<0x0ac42000 0x8000>;
+		reg-cam-base = <0x53000 0x42000>;
 		interrupt-names = "jpeg";
 		interrupts = <GIC_SPI 474 IRQ_TYPE_EDGE_RISING>;
 		regulator-names = "camss-vdd";
@@ -1901,10 +1908,11 @@
 
 	cam_jpeg_dma: qcom,jpegdma {
 		cell-index = <0>;
-		compatible = "qcom,cam_jpeg_dma";
-		reg-names = "jpegdma_hw";
-		reg = <0xac57000 0x4000>;
-		reg-cam-base = <0x57000>;
+		compatible = "qcom,cam_jpeg_dma_580";
+		reg-names = "jpegdma_hw", "cam_camnoc";
+		reg = <0xac57000 0x4000>,
+			<0x0ac42000 0x8000>;
+		reg-cam-base = <0x57000 0x42000>;
 		interrupt-names = "jpegdma";
 		interrupts = <GIC_SPI 475 IRQ_TYPE_EDGE_RISING>;
 		regulator-names = "camss-vdd";
