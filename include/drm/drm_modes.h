@@ -275,6 +275,32 @@ struct drm_display_mode {
 	u32 flags;
 
 	/**
+	 * @private_flags:
+	 *
+	 * Driver private mode flags, set by the driver on adjusted modes.
+	 * Kept for the msm-5.4 display techpack (removed upstream in 5.9).
+	 */
+	int private_flags;
+
+	/**
+	 * @private:
+	 *
+	 * Driver private data pointer, set by the driver on adjusted modes.
+	 * Kept for the msm-5.4 display techpack (removed upstream in 5.9).
+	 */
+	int *private;
+
+	/**
+	 * @vrefresh:
+	 *
+	 * Vertical refresh rate in Hz as set by the driver or passed back by
+	 * userspace in a mode blob; 0 means compute it from the timings. Kept
+	 * for the msm-5.4 display techpack: DSC panels have a pixel clock that
+	 * does not match htotal * vtotal * refresh (removed upstream in 5.9).
+	 */
+	int vrefresh;
+
+	/**
 	 * @crtc_clock:
 	 *
 	 * Actual pixel or dot clock in the hardware. This differs from the
