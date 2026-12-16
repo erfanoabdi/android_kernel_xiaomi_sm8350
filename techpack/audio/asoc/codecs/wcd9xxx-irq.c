@@ -15,7 +15,10 @@
 #include <linux/of_irq.h>
 #include <linux/slab.h>
 #include <linux/ratelimit.h>
-#include <soc/qcom/pm.h>
+#include <linux/pm_qos.h>
+
+/* msm_cpuidle_get_deep_idle_latency() is gone on 5.10, QTI legacy uses 10us */
+#define CPU_IDLE_LATENCY 10
 #include <linux/gpio.h>
 #include <linux/of_gpio.h>
 #include <audio/linux/mfd/wcd9xxx/wcd9xxx_registers.h>
@@ -179,8 +182,8 @@ bool wcd9xxx_lock_sleep(
 	mutex_lock(&wcd9xxx_res->pm_lock);
 	if (wcd9xxx_res->wlock_holders++ == 0) {
 		pr_debug("%s: holding wake lock\n", __func__);
-		pm_qos_update_request(&wcd9xxx_res->pm_qos_req,
-				      msm_cpuidle_get_deep_idle_latency());
+		cpu_latency_qos_update_request(&wcd9xxx_res->pm_qos_req,
+				      CPU_IDLE_LATENCY);
 		pm_stay_awake(wcd9xxx_res->dev);
 	}
 	mutex_unlock(&wcd9xxx_res->pm_lock);
@@ -218,7 +221,7 @@ void wcd9xxx_unlock_sleep(
 		 */
 		if (likely(wcd9xxx_res->pm_state == WCD9XXX_PM_AWAKE))
 			wcd9xxx_res->pm_state = WCD9XXX_PM_SLEEPABLE;
-		pm_qos_update_request(&wcd9xxx_res->pm_qos_req,
+		cpu_latency_qos_update_request(&wcd9xxx_res->pm_qos_req,
 				PM_QOS_DEFAULT_VALUE);
 		pm_relax(wcd9xxx_res->dev);
 	}

@@ -11,11 +11,14 @@
 #include <linux/debugfs.h>
 #include <linux/delay.h>
 #include <linux/pm_qos.h>
+
+/* msm_cpuidle_get_deep_idle_latency() is gone on 5.10, QTI legacy uses 10us */
+#define CPU_IDLE_LATENCY 10
 #include <linux/dma-mapping.h>
 #include <sound/soc.h>
 #include <sound/info.h>
 #include <audio/sound/lsm_params.h>
-#include <soc/qcom/pm.h>
+#include <linux/pm_qos.h>
 #include <dsp/audio_cal_utils.h>
 #include <asoc/core.h>
 #include "cpe_core.h"
@@ -1005,11 +1008,9 @@ static void wcd_cpe_ssr_work(struct work_struct *work)
 	}
 
 	/* Obtain pm request up in case of suspend mode */
-	pm_qos_add_request(&core->pm_qos_req,
-			   PM_QOS_CPU_DMA_LATENCY,
-			   PM_QOS_DEFAULT_VALUE);
-	pm_qos_update_request(&core->pm_qos_req,
-			msm_cpuidle_get_deep_idle_latency());
+	cpu_latency_qos_add_request(&core->pm_qos_req, PM_QOS_DEFAULT_VALUE);
+	cpu_latency_qos_update_request(&core->pm_qos_req,
+			CPU_IDLE_LATENCY);
 
 	dev_dbg(core->dev,
 		"%s: CPE SSR with event %d\n",
@@ -1085,9 +1086,9 @@ static void wcd_cpe_ssr_work(struct work_struct *work)
 
 err_ret:
 	/* remove after default pm qos */
-	pm_qos_update_request(&core->pm_qos_req,
+	cpu_latency_qos_update_request(&core->pm_qos_req,
 			      PM_QOS_DEFAULT_VALUE);
-	pm_qos_remove_request(&core->pm_qos_req);
+	cpu_latency_qos_remove_request(&core->pm_qos_req);
 }
 
 /*

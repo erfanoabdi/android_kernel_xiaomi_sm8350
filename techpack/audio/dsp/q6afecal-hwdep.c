@@ -10,6 +10,7 @@
 #include <audio/sound/msmcal-hwdep.h>
 #include <sound/soc.h>
 #include "q6afecal-hwdep.h"
+#include <asoc/compress_ext.h>
 
 const int cal_size_info[Q6AFE_MAX_CAL] = {
 	[Q6AFE_VAD_CORE_CAL] = 132,

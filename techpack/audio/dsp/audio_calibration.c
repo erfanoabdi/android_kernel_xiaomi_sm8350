@@ -8,6 +8,7 @@
 #include <linux/module.h>
 #include <linux/miscdevice.h>
 #include <linux/uaccess.h>
+#include <linux/compat.h>
 #include <linux/mutex.h>
 #include <linux/msm_ion.h>
 #include <dsp/msm_audio_ion.h>

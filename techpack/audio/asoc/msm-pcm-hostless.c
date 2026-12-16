@@ -13,24 +13,21 @@
 
 #define DRV_NAME "msm-pcm-hostless"
 
-static int msm_pcm_hostless_prepare(struct snd_pcm_substream *substream)
+static int msm_pcm_hostless_prepare(struct snd_soc_component *component, struct snd_pcm_substream *substream)
 {
 	if (!substream) {
 		pr_err("%s: invalid params\n", __func__);
 		return -EINVAL;
 	}
-	if (pm_qos_request_active(&substream->latency_pm_qos_req))
-		pm_qos_remove_request(&substream->latency_pm_qos_req);
+	if (cpu_latency_qos_request_active(&substream->latency_pm_qos_req))
+		cpu_latency_qos_remove_request(&substream->latency_pm_qos_req);
 	return 0;
 }
 
-static const struct snd_pcm_ops msm_pcm_hostless_ops = {
-	.prepare = msm_pcm_hostless_prepare
-};
 
 static struct snd_soc_component_driver msm_soc_hostless_component = {
 	.name		= DRV_NAME,
-	.ops		= &msm_pcm_hostless_ops,
+	.prepare         = msm_pcm_hostless_prepare,
 };
 
 static int msm_pcm_hostless_probe(struct platform_device *pdev)

@@ -33,6 +33,7 @@
 
 #include "msm-pcm-q6-v2.h"
 #include "msm-pcm-routing-v2.h"
+#include <asoc/compress_ext.h>
 
 
 #define DRV_NAME "msm-pcm-q6-noirq"
@@ -191,7 +192,7 @@ static void event_handler(uint32_t opcode,
 	}
 }
 
-static int msm_pcm_open(struct snd_pcm_substream *substream)
+static int msm_pcm_open(struct snd_soc_component *component, struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	struct msm_audio *prtd;
@@ -274,7 +275,7 @@ fail_cmd:
 	return ret;
 }
 
-static int msm_pcm_hw_params(struct snd_pcm_substream *substream,
+static int msm_pcm_hw_params(struct snd_soc_component *comp, struct snd_pcm_substream *substream,
 				struct snd_pcm_hw_params *params)
 
 {
@@ -414,7 +415,7 @@ static int msm_pcm_hw_params(struct snd_pcm_substream *substream,
 	return 0;
 }
 
-static int msm_pcm_trigger(struct snd_pcm_substream *substream, int cmd)
+static int msm_pcm_trigger(struct snd_soc_component *component, struct snd_pcm_substream *substream, int cmd)
 {
 	int ret = 0;
 	struct snd_pcm_runtime *runtime = substream->runtime;
@@ -517,7 +518,7 @@ buf_fd_fail:
 }
 #endif /* CONFIG_AUDIO_QGKI */
 
-static int msm_pcm_ioctl(struct snd_pcm_substream *substream,
+static int msm_pcm_ioctl(struct snd_soc_component *component, struct snd_pcm_substream *substream,
 			 unsigned int cmd, void *arg)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
@@ -550,7 +551,7 @@ static int msm_pcm_compat_ioctl(struct snd_pcm_substream *substream,
 }
 #endif
 
-static snd_pcm_uframes_t msm_pcm_pointer(struct snd_pcm_substream *substream)
+static snd_pcm_uframes_t msm_pcm_pointer(struct snd_soc_component *component, struct snd_pcm_substream *substream)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
 	uint32_t read_index, wall_clk_msw, wall_clk_lsw;
@@ -586,13 +587,13 @@ static snd_pcm_uframes_t msm_pcm_pointer(struct snd_pcm_substream *substream)
 	return (hw_ptr/period_size) * period_size;
 }
 
-static int msm_pcm_copy(struct snd_pcm_substream *substream, int a,
+static int msm_pcm_copy(struct snd_soc_component *component, struct snd_pcm_substream *substream, int a,
 	 unsigned long hwoff, void __user *buf, unsigned long fbytes)
 {
 	return -EINVAL;
 }
 
-static int msm_pcm_mmap(struct snd_pcm_substream *substream,
+static int msm_pcm_mmap(struct snd_soc_component *component, struct snd_pcm_substream *substream,
 				struct vm_area_struct *vma)
 {
 	struct snd_pcm_runtime *runtime = substream->runtime;
@@ -621,7 +622,7 @@ static int msm_pcm_mmap(struct snd_pcm_substream *substream,
 	return ret;
 }
 
-static int msm_pcm_prepare(struct snd_pcm_substream *substream)
+static int msm_pcm_prepare(struct snd_soc_component *component, struct snd_pcm_substream *substream)
 {
 	int rc = 0;
 	struct snd_pcm_runtime *runtime = substream->runtime;
@@ -645,7 +646,7 @@ static int msm_pcm_prepare(struct snd_pcm_substream *substream)
 	return rc;
 }
 
-static int msm_pcm_close(struct snd_pcm_substream *substream)
+static int msm_pcm_close(struct snd_soc_component *comp, struct snd_pcm_substream *substream)
 {
 	struct msm_plat_data *pdata = NULL;
 	struct snd_soc_component *component = NULL;
@@ -1357,7 +1358,7 @@ static int msm_pcm_add_hwdep_dev(struct snd_soc_pcm_runtime *runtime)
 }
 #endif /* CONFIG_AUDIO_GKI */
 
-static int msm_asoc_pcm_new(struct snd_soc_pcm_runtime *rtd)
+static int msm_asoc_pcm_new(struct snd_soc_component *component, struct snd_soc_pcm_runtime *rtd)
 {
 	struct snd_card *card = rtd->card->snd_card;
 	struct snd_pcm *pcm = rtd->pcm;
@@ -1402,25 +1403,19 @@ static int msm_asoc_pcm_new(struct snd_soc_pcm_runtime *rtd)
 }
 
 
-static const struct snd_pcm_ops msm_pcm_ops = {
-	.open           = msm_pcm_open,
-	.prepare        = msm_pcm_prepare,
-	.copy_user      = msm_pcm_copy,
-	.hw_params	= msm_pcm_hw_params,
-	.ioctl          = msm_pcm_ioctl,
-#if IS_ENABLED(CONFIG_COMPAT) && IS_ENABLED(CONFIG_AUDIO_QGKI)
-	.compat_ioctl   = msm_pcm_compat_ioctl,
-#endif
-	.trigger        = msm_pcm_trigger,
-	.pointer        = msm_pcm_pointer,
-	.mmap           = msm_pcm_mmap,
-	.close          = msm_pcm_close,
-};
 
 static struct snd_soc_component_driver msm_soc_component = {
 	.name		= DRV_NAME,
-	.ops		= &msm_pcm_ops,
-	.pcm_new	= msm_asoc_pcm_new,
+	.open            = msm_pcm_open,
+	.prepare         = msm_pcm_prepare,
+	.copy_user       = msm_pcm_copy,
+	.hw_params       = msm_pcm_hw_params,
+	.ioctl           = msm_pcm_ioctl,
+	.trigger         = msm_pcm_trigger,
+	.pointer         = msm_pcm_pointer,
+	.mmap            = msm_pcm_mmap,
+	.close           = msm_pcm_close,
+	.pcm_construct	= msm_asoc_pcm_new,
 };
 
 static int msm_pcm_probe(struct platform_device *pdev)
