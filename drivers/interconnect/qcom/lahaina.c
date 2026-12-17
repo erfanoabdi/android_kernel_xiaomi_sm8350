@@ -2732,15 +2732,20 @@ static int qnoc_probe(struct platform_device *pdev)
 	if (IS_ERR(qp->regmap))
 		return PTR_ERR(qp->regmap);
 
+	/*
+	 * Get the clocks before the provider is registered: returning
+	 * -EPROBE_DEFER after icc_provider_add() left the devm-freed provider on
+	 * the global provider list, and the deferred retry hit list corruption.
+	 */
+	qp->num_clks = devm_clk_bulk_get_all(qp->dev, &qp->clks);
+	if (qp->num_clks < 0)
+		return qp->num_clks;
+
 	ret = icc_provider_add(provider);
 	if (ret) {
 		dev_err(&pdev->dev, "error adding interconnect provider\n");
 		return ret;
 	}
-
-	qp->num_clks = devm_clk_bulk_get_all(qp->dev, &qp->clks);
-	if (qp->num_clks < 0)
-		return qp->num_clks;
 
 	for (i = 0; i < num_nodes; i++) {
 		size_t j;
