@@ -3346,6 +3346,10 @@ static struct drm_display_mode *_sde_kms_get_splash_mode(
 	return cur_mode;
 }
 
+static bool sde_nosplash;
+module_param(sde_nosplash, bool, 0444);
+MODULE_PARM_DESC(sde_nosplash, "Ignore the bootloader splash and power the panel up from scratch");
+
 static int sde_kms_cont_splash_config(struct msm_kms *kms,
 		struct drm_atomic_state *state)
 {
@@ -3382,6 +3386,9 @@ static int sde_kms_cont_splash_config(struct msm_kms *kms,
 		SDE_ERROR("failed vm cont splash resource init, rc=%d", rc);
 		return -EINVAL;
 	}
+
+	if (sde_nosplash)
+		sde_kms->splash_data.num_splash_displays = 0;
 
 	if (((sde_kms->splash_data.type == SDE_SPLASH_HANDOFF)
 		&& (!sde_kms->splash_data.num_splash_regions)) ||
