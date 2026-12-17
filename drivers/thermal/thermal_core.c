@@ -854,9 +854,17 @@ int thermal_zone_bind_cooling_device(struct thermal_zone_device *tz,
 	if (ret)
 		return ret;
 
-	/* lower default 0, upper default max_state */
-	lower = lower == THERMAL_NO_LIMIT ? 0 : lower;
-	upper = upper == THERMAL_NO_LIMIT ? max_state : upper;
+	/*
+	 * msm-5.4 semantics: values >= THERMAL_MAX_LIMIT - max_state are
+	 * offsets from max_state (e.g. 0xfffffffe == max_state), and
+	 * THERMAL_NO_LIMIT means default (lower 0, upper max_state).
+	 */
+	if (upper >= (THERMAL_MAX_LIMIT - max_state))
+		upper = upper == THERMAL_NO_LIMIT ? max_state :
+			max_state - (THERMAL_MAX_LIMIT - upper);
+	if (lower >= (THERMAL_MAX_LIMIT - max_state))
+		lower = lower == THERMAL_NO_LIMIT ? 0 :
+			max_state - (THERMAL_MAX_LIMIT - lower);
 
 	if (lower > upper || upper > max_state)
 		return -EINVAL;
