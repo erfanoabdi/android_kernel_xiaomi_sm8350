@@ -410,6 +410,8 @@ static int bt_configure_gpios(int on)
 	int assert_dbg_gpio = 0;
 
 	if (on) {
+		/* rfkill may have powered BT on at probe without updating pwr_state */
+		gpio_free(bt_reset_gpio);
 		rc = gpio_request(bt_reset_gpio, "bt_sys_rst_n");
 		if (rc) {
 			pr_err("%s: unable to request gpio %d (%d)\n",
