@@ -2738,12 +2738,8 @@ int soc_new_pcm(struct snd_soc_pcm_runtime *rtd, int num)
 				}
 			}
 
-			if (!playback) {
-				dev_err(rtd->card->dev,
-					"No CPU DAIs support playback for stream %s\n",
-					rtd->dai_link->stream_name);
-				return -EINVAL;
-			}
+			/* msm-5.4 trusts dpcm_playback; MI2S DAIs with 0 sd lines have no channels */
+			playback = 1;
 		}
 		if (rtd->dai_link->dpcm_capture) {
 			stream = SNDRV_PCM_STREAM_CAPTURE;
@@ -2755,12 +2751,8 @@ int soc_new_pcm(struct snd_soc_pcm_runtime *rtd, int num)
 				}
 			}
 
-			if (!capture) {
-				dev_err(rtd->card->dev,
-					"No CPU DAIs support capture for stream %s\n",
-					rtd->dai_link->stream_name);
-				return -EINVAL;
-			}
+			/* msm-5.4 trusts dpcm_capture; MI2S DAIs with 0 sd lines have no channels */
+			capture = 1;
 		}
 	} else {
 		/* Adapt stream for codec2codec links */
