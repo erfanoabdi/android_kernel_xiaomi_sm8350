@@ -2633,7 +2633,7 @@ static int cam_isp_tfe_blob_bw_update(
 	}
 
 end:
-	kzfree(bw_upd_args);
+	kfree_sensitive(bw_upd_args);
 	bw_upd_args = NULL;
 	return rc;
 }
