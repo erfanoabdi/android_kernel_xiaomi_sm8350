@@ -556,15 +556,17 @@
 		};
 
 		/*
-		 * haydn bring-up: pstore in DDR that survives a warm reset into
-		 * fastboot. Free in the lahaina memory map (no fixed region
-		 * between 0x9b820000 and 0xd8800000). Read it back from
-		 * /sys/fs/pstore after the next boot (any kernel with the same
-		 * node and CONFIG_PSTORE_RAM).
+		 * haydn bring-up: pstore that survives a reset into fastboot and
+		 * the next `fastboot boot`. It sits in the middle of the UEFI
+		 * "Kernel" region (0xa0000000-0xb0000000, Reserv, in the haydn
+		 * uefiplat): UEFI never allocates from it, and ABL only places
+		 * the kernel at its bottom and the ramdisk and DTB at its top.
+		 * Free memory outside it, such as 0xb0000000, is reused by UEFI
+		 * (the fastboot download and image buffers) and came back empty.
 		 */
-		ramoops_mem: ramoops@b0000000 {
+		ramoops_mem: ramoops@a8000000 {
 			compatible = "ramoops";
-			reg = <0x0 0xb0000000 0x0 0x400000>;
+			reg = <0x0 0xa8000000 0x0 0x400000>;
 			console-size = <0x200000>;
 			pmsg-size = <0x100000>;
 			record-size = <0x40000>;
