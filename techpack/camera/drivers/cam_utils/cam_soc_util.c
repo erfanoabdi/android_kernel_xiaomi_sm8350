@@ -1455,7 +1455,8 @@ int cam_soc_util_regulator_disable(struct regulator *rgltr,
 
 	if (regulator_count_voltages(rgltr) > 0) {
 		regulator_set_load(rgltr, 0);
-		regulator_set_voltage(rgltr, 0, rgltr_max_volt);
+		/* INT_MAX: a stale [0, max] vote caps rails shared by vana 2.9V and custom2 2.8V */
+		regulator_set_voltage(rgltr, 0, INT_MAX);
 	}
 
 	return rc;
