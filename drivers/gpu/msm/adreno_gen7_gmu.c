@@ -1889,7 +1889,9 @@ void gen7_gmu_remove(struct kgsl_device *device)
 	gen7_free_gmu_globals(gmu);
 
 	vfree(gmu->itcm_shadow);
-	kobject_put(&gmu->log_kobj);
+	/* probe errors land here before the kobject is set up */
+	if (gmu->log_kobj.state_initialized)
+		kobject_put(&gmu->log_kobj);
 }
 
 static int gen7_gmu_iommu_fault_handler(struct iommu_domain *domain,

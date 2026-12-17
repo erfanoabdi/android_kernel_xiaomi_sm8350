@@ -2550,7 +2550,9 @@ void a6xx_gmu_remove(struct kgsl_device *device)
 
 	vfree(gmu->itcm_shadow);
 
-	kobject_put(&gmu->log_kobj);
+	/* probe errors land here before the kobject is set up */
+	if (gmu->log_kobj.state_initialized)
+		kobject_put(&gmu->log_kobj);
 }
 
 static int a6xx_gmu_iommu_fault_handler(struct iommu_domain *domain,
