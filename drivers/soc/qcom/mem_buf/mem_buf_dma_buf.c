@@ -637,8 +637,9 @@ bool mem_buf_dma_buf_exclusive_owner(struct dma_buf *dmabuf)
 	bool ret = false;
 
 	vmperm = to_mem_buf_vmperm(dmabuf);
-	if (WARN_ON(IS_ERR(vmperm)))
-		return false;
+	/* A dma-buf from a stock heap has no VM permissions: only HLOS owns it. */
+	if (IS_ERR(vmperm))
+		return true;
 
 	mutex_lock(&vmperm->lock);
 	ret = !vmperm->flags;
