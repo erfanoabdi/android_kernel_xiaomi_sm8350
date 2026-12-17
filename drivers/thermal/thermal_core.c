@@ -20,6 +20,7 @@
 #include <linux/string.h>
 #include <linux/of.h>
 #include <linux/suspend.h>
+#include <linux/cpu_cooling.h>
 
 #define CREATE_TRACE_POINTS
 #include <trace/events/thermal.h>
@@ -997,10 +998,11 @@ static void thermal_release(struct device *dev)
 	}
 }
 
-static struct class thermal_class = {
+struct class thermal_class = {
 	.name = "thermal",
 	.dev_release = thermal_release,
 };
+EXPORT_SYMBOL_GPL(thermal_class);
 
 static inline
 void print_bind_err_msg(struct thermal_zone_device *tz,
@@ -1653,6 +1655,127 @@ static struct notifier_block thermal_pm_nb = {
 	.notifier_call = thermal_pm_notify,
 };
 
+/*
+ * Xiaomi thermal_message device (/sys/class/thermal/thermal_message), as on
+ * the msm-5.4 Xiaomi kernels: plain value holders that the Xiaomi thermal
+ * HAL / mi_thermald read and write, plus cpu_limits.
+ */
+struct device thermal_message_dev;
+EXPORT_SYMBOL_GPL(thermal_message_dev);
+
+static const char *board_sensor;
+
+#define THERMAL_MSG_INT_ATTR(_name, _mode, _init)				\
+static atomic_t msg_##_name = ATOMIC_INIT(_init);				\
+static ssize_t _name##_show(struct device *dev,				\
+			    struct device_attribute *attr, char *buf)		\
+{										\
+	return scnprintf(buf, PAGE_SIZE, "%d\n", atomic_read(&msg_##_name));	\
+}										\
+static ssize_t _name##_store(struct device *dev,				\
+			     struct device_attribute *attr,			\
+			     const char *buf, size_t len)			\
+{										\
+	atomic_set(&msg_##_name, simple_strtol(buf, NULL, 10));		\
+	return len;								\
+}										\
+static DEVICE_ATTR(_name, _mode, _name##_show, _name##_store)
+
+#define THERMAL_MSG_STR_ATTR(_name, _mode)					\
+static char msg_##_name[128];							\
+static ssize_t _name##_show(struct device *dev,				\
+			    struct device_attribute *attr, char *buf)		\
+{										\
+	return scnprintf(buf, PAGE_SIZE, "%s", msg_##_name);			\
+}										\
+static ssize_t _name##_store(struct device *dev,				\
+			     struct device_attribute *attr,			\
+			     const char *buf, size_t len)			\
+{										\
+	scnprintf(msg_##_name, sizeof(msg_##_name), "%s", buf);		\
+	return len;								\
+}										\
+static DEVICE_ATTR(_name, _mode, _name##_show, _name##_store)
+
+THERMAL_MSG_INT_ATTR(sconfig, 0664, -1);
+THERMAL_MSG_INT_ATTR(balance_mode, 0664, 0);
+THERMAL_MSG_INT_ATTR(temp_state, 0664, 0);
+THERMAL_MSG_INT_ATTR(charger_temp, 0664, -1);
+THERMAL_MSG_INT_ATTR(modem_limit, 0664, 0);
+THERMAL_MSG_INT_ATTR(market_download_limit, 0664, 0);
+THERMAL_MSG_INT_ATTR(flash_state, 0664, 0);
+THERMAL_MSG_INT_ATTR(wifi_limit, 0664, 0);
+THERMAL_MSG_INT_ATTR(poor_modem_limit, 0664, 0);
+THERMAL_MSG_STR_ATTR(boost, 0644);
+THERMAL_MSG_STR_ATTR(board_sensor_temp, 0664);
+THERMAL_MSG_STR_ATTR(board_sensor_second_temp, 0664);
+
+static ssize_t cpu_limits_show(struct device *dev,
+			       struct device_attribute *attr, char *buf)
+{
+	return 0;
+}
+
+static ssize_t cpu_limits_store(struct device *dev,
+				struct device_attribute *attr,
+				const char *buf, size_t len)
+{
+	unsigned int cpu, max;
+
+	if (sscanf(buf, "cpu%u %u", &cpu, &max) != 2) {
+		pr_err("input param error, can not prase param\n");
+		return -EINVAL;
+	}
+
+	cpu_limits_set_level(cpu, max);
+
+	return len;
+}
+static DEVICE_ATTR(cpu_limits, 0664, cpu_limits_show, cpu_limits_store);
+
+static ssize_t board_sensor_show(struct device *dev,
+				 struct device_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%s",
+			 board_sensor ? board_sensor : "invalid");
+}
+static DEVICE_ATTR(board_sensor, 0664, board_sensor_show, NULL);
+
+static struct attribute *thermal_message_attrs[] = {
+	&dev_attr_sconfig.attr,
+	&dev_attr_balance_mode.attr,
+	&dev_attr_boost.attr,
+	&dev_attr_temp_state.attr,
+	&dev_attr_cpu_limits.attr,
+	&dev_attr_board_sensor.attr,
+	&dev_attr_board_sensor_temp.attr,
+	&dev_attr_board_sensor_second_temp.attr,
+	&dev_attr_charger_temp.attr,
+	&dev_attr_modem_limit.attr,
+	&dev_attr_market_download_limit.attr,
+	&dev_attr_flash_state.attr,
+	&dev_attr_wifi_limit.attr,
+	&dev_attr_poor_modem_limit.attr,
+	NULL,
+};
+ATTRIBUTE_GROUPS(thermal_message);
+
+static int create_thermal_message_node(void)
+{
+	struct device_node *np = of_find_node_by_name(NULL, "thermal-message");
+
+	if (!np || of_property_read_string(np, "board-sensor", &board_sensor))
+		pr_warn("Thermal: Can not parse thermal message node\n");
+	else
+		pr_info("%s board sensor: %s\n", __func__, board_sensor);
+	of_node_put(np);
+
+	thermal_message_dev.class = &thermal_class;
+	thermal_message_dev.groups = thermal_message_groups;
+	dev_set_name(&thermal_message_dev, "thermal_message");
+	return device_register(&thermal_message_dev);
+}
+
 static int __init thermal_init(void)
 {
 	int result;
@@ -1676,6 +1799,11 @@ static int __init thermal_init(void)
 	result = register_pm_notifier(&thermal_pm_nb);
 	if (result)
 		pr_warn("Thermal: Can not register suspend notifier, return %d\n",
+			result);
+
+	result = create_thermal_message_node();
+	if (result)
+		pr_warn("Thermal: create thermal message node failed, return %d\n",
 			result);
 
 	return 0;

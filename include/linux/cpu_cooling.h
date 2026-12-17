@@ -20,6 +20,12 @@
 struct cpufreq_policy;
 
 #ifdef CONFIG_CPU_FREQ_THERMAL
+void cpu_limits_set_level(unsigned int cpu, unsigned int max_freq);
+#else
+static inline void cpu_limits_set_level(unsigned int cpu, unsigned int max_freq) { }
+#endif
+
+#ifdef CONFIG_CPU_FREQ_THERMAL
 /**
  * cpufreq_cooling_register - function to create cpufreq cooling device.
  * @policy: cpufreq policy.

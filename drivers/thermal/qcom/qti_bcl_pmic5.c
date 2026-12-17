@@ -28,6 +28,9 @@
 #define BCL_DRIVER_NAME       "bcl_pmic5"
 #define MAX_BCL_NAME_LENGTH   40
 #define BCL_MONITOR_EN        0x46
+#define BCL_MONITOR_EN_TEMP   0xDA
+#define BCL_IADC_BF_DGL_CTL   0x59
+#define BCL_IADC_BF_DGL_16MS  0x0E
 #define BCL_IRQ_STATUS        0x08
 #define BCL_REVISION1         0x0
 #define BCL_REVISION2         0x01
@@ -890,9 +893,21 @@ static int bcl_version_init(struct bcl_device *bcl_perph)
 	return 0;
 }
 
+/* Xiaomi: 16 ms IADC debounce for the battery current alarms */
+static void bcl_iadc_bf_degl_set(struct bcl_device *bcl_perph, int time)
+{
+	unsigned int data = 0;
+
+	if (bcl_read_register(bcl_perph, BCL_IADC_BF_DGL_CTL, &data))
+		return;
+	bcl_write_register(bcl_perph, BCL_IADC_BF_DGL_CTL,
+			   (data & 0xF0) | time);
+}
+
 static void bcl_configure_bcl_peripheral(struct bcl_device *bcl_perph)
 {
 	bcl_write_register(bcl_perph, BCL_MONITOR_EN, BIT(7));
+	bcl_iadc_bf_degl_set(bcl_perph, BCL_IADC_BF_DGL_16MS);
 }
 
 static int bcl_remove(struct platform_device *pdev)
@@ -966,6 +981,21 @@ static int bcl_probe(struct platform_device *pdev)
 	return 0;
 }
 
+/* Xiaomi: stop BCL monitoring and set the temp monitor mode at shutdown */
+static void bcl_shutdown(struct platform_device *pdev)
+{
+	struct bcl_device *bcl_perph = dev_get_drvdata(&pdev->dev);
+	unsigned int data = 0;
+
+	if (!bcl_perph)
+		return;
+	if (bcl_read_register(bcl_perph, BCL_MONITOR_EN, &data))
+		return;
+	if (bcl_write_register(bcl_perph, BCL_MONITOR_EN, data & 0x7F))
+		return;
+	bcl_write_register(bcl_perph, BCL_MONITOR_EN_TEMP, 0x05);
+}
+
 static const struct of_device_id bcl_match[] = {
 	{
 		.compatible = "qcom,bcl-v5",
@@ -976,6 +1006,7 @@ static const struct of_device_id bcl_match[] = {
 static struct platform_driver bcl_driver = {
 	.probe  = bcl_probe,
 	.remove = bcl_remove,
+	.shutdown = bcl_shutdown,
 	.driver = {
 		.name           = BCL_DRIVER_NAME,
 		.of_match_table = bcl_match,

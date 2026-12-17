@@ -509,6 +509,12 @@ config KINECTICS_XR_NORDIC
 	   the gpios and interrupt handler for handling the interrupt.
 
 source "drivers/misc/rtimd-i2c/Kconfig"
+config MMHARDWARE_OTHER_DETECTION
+	tristate "Register xiaomi mmhardware detection module"
+	default n
+	help
+	  This adds support for mmhardware detection
+
 source "drivers/misc/c2port/Kconfig"
 source "drivers/misc/eeprom/Kconfig"
 source "drivers/misc/cb710/Kconfig"
