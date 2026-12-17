@@ -3300,9 +3300,20 @@ static int arm_smmu_handoff_cbs(struct arm_smmu_device *smmu)
 {
 	u32 i, smr, s2cr;
 	u32 index;
+	/*
+	 * With qcom,skip-init the bootloader's stream mapping stays live, so
+	 * import every valid SMR (as msm-5.4 did), not only those listed in
+	 * qcom,handoff-smrs: otherwise new masters get SMRs that conflict with
+	 * live ones, and the SMR mask probe may pick an index in use.
+	 */
+	bool scan_all = smmu->options & ARM_SMMU_OPT_SKIP_INIT;
 
 	for (index = 0;; index++) {
-		if (of_property_read_u32_index(smmu->dev->of_node,
+		if (scan_all) {
+			if (index >= smmu->num_mapping_groups)
+				break;
+			i = index;
+		} else if (of_property_read_u32_index(smmu->dev->of_node,
 				"qcom,handoff-smrs", index, &i) < 0)
 			break;
 
@@ -3335,7 +3346,15 @@ static int arm_smmu_handoff_cbs(struct arm_smmu_device *smmu)
 		smmu->s2crs[i].privcfg = FIELD_GET(ARM_SMMU_S2CR_PRIVCFG, s2cr);
 		smmu->s2crs[i].cbndx = FIELD_GET(ARM_SMMU_S2CR_CBNDX, s2cr);
 
-		if (!smmu->smrs[i].valid)
+		if (!smmu->smrs[i].valid) {
+			if (scan_all)
+				smmu->s2crs[i] = s2cr_init_val;
+			continue;
+		}
+
+		dev_info(smmu->dev, "handoff smr %u: smr %#x s2cr %#x\n", i, smr, s2cr);
+		/* scanned bypass/fault entries are only reserved, not pinned */
+		if (scan_all && smmu->s2crs[i].type != S2CR_TYPE_TRANS)
 			continue;
 
 		smmu->s2crs[i].pinned = true;
@@ -3952,9 +3971,7 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, smmu);
 	arm_smmu_device_reset(smmu);
-	/* The probe write goes to an SMR the hypervisor may own; keep the full masks. */
-	if (!(smmu->options & ARM_SMMU_OPT_SKIP_INIT))
-		arm_smmu_test_smr_masks(smmu);
+	arm_smmu_test_smr_masks(smmu);
 	arm_smmu_interrupt_selftest(smmu);
 
 	/*
