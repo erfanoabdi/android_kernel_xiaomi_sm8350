@@ -1245,6 +1245,15 @@ config QTI_HW_KEY_MANAGER
 	 HWKM hardware to perform key operations from the kernel which will
 	 be used for storage encryption.
 
+config QTI_HW_KEY_MANAGER_V1
+	bool "Register-based (pre-TME) Hardware Key Manager"
+	depends on QTI_HW_KEY_MANAGER
+	help
+	 Use the register-based HWKM driver for targets without a TME, such
+	 as lahaina: the kernel drives the KM master and the ICE slave
+	 command FIFOs directly (qcom,hwkm node) instead of asking the TME
+	 to broadcast the transport key. Say N for waipio and later.
+
 config MSM_EXT_DISPLAY
 	tristate "MSM External Display Driver"
 	depends on DRM
