@@ -784,18 +784,21 @@ static int msm_geni_serial_ioctl(struct uart_port *uport, unsigned int cmd,
 	enum uart_error_code uart_error;
 
 	switch (cmd) {
+	case TIOCPMGET:
 	case MSM_GENI_SERIAL_TIOCPMGET: {
 		if (port->pm_auto_suspend_disable)
 			break;
 		ret = vote_clock_on(uport);
 		break;
 	}
+	case TIOCPMPUT:
 	case MSM_GENI_SERIAL_TIOCPMPUT: {
 		if (port->pm_auto_suspend_disable)
 			break;
 		ret = vote_clock_off(uport);
 		break;
 	}
+	case TIOCPMACT:
 	case MSM_GENI_SERIAL_TIOCPMACT: {
 		ret = !pm_runtime_status_suspended(uport->dev);
 		break;
