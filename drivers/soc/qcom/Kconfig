@@ -934,6 +934,15 @@ config QCOM_SOC_WATCHDOG
 	  utilize this the Qualcomm Technologies, Inc. watchdog framework must
 	  also be enabled.
 
+config QCOM_EARLY_WATCHDOG
+	bool "Arm the Qualcomm APSS watchdog at early_initcall"
+	depends on QCOM_SOC_WATCHDOG=y
+	help
+	  Bring-up aid: enable the APSS watchdog with a 30 s bite timeout at
+	  early_initcall, so hangs before the watchdog driver probes still
+	  reset the device. The watchdog driver takes over when it probes.
+	  qcom_early_wdt=<seconds> changes the timeout, 0 disables it.
+
 config QCOM_IRQ_STAT
 	bool "QCOM IRQ stats"
 	depends on QCOM_WDT_CORE
