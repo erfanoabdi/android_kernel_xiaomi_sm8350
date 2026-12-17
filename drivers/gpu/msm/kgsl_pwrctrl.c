@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2010-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
+#include <linux/clk/qcom.h>
 #include <linux/interconnect.h>
 #include <linux/of_device.h>
 #include <linux/pm_runtime.h>
@@ -14,6 +16,7 @@
 
 #include "kgsl_device.h"
 #include "kgsl_bus.h"
+#include "kgsl_power_trace.h"
 #include "kgsl_pwrscale.h"
 #include "kgsl_sysfs.h"
 #include "kgsl_trace.h"
@@ -24,7 +27,7 @@
 #define KGSL_MAX_BUSLEVELS	20
 
 /* Order deeply matters here because reasons. New entries go on the end */
-static const char * const clocks[] = {
+static const char * const clocks[KGSL_MAX_CLKS] = {
 	"src_clk",
 	"core_clk",
 	"iface_clk",
@@ -43,13 +46,12 @@ static const char * const clocks[] = {
 	"ahb_clk",
 	"smmu_vote",
 	"apb_pclk",
+	"hub_cx_int_clk",
 };
 
 static void kgsl_pwrctrl_clk(struct kgsl_device *device, bool state,
 					int requested_state);
 static int kgsl_pwrctrl_pwrrail(struct kgsl_device *device, bool state);
-static void kgsl_pwrctrl_set_state(struct kgsl_device *device,
-				unsigned int state);
 static int _isense_clk_set_rate(struct kgsl_pwrctrl *pwr, int level);
 static int kgsl_pwrctrl_clk_set_rate(struct clk *grp_clk, unsigned int freq,
 				const char *name);
@@ -236,7 +238,8 @@ void kgsl_pwrctrl_pwrlevel_change(struct kgsl_device *device,
 	 * Update the bus before the GPU clock to prevent underrun during
 	 * frequency increases.
 	 */
-	kgsl_bus_update(device, KGSL_BUS_VOTE_ON);
+	if (new_level < old_level)
+		kgsl_bus_update(device, KGSL_BUS_VOTE_ON);
 
 	pwrlevel = &pwr->pwrlevels[pwr->active_pwrlevel];
 	/* Change register settings if any  BEFORE pwrlevel change*/
@@ -249,7 +252,11 @@ void kgsl_pwrctrl_pwrlevel_change(struct kgsl_device *device,
 			pwr->previous_pwrlevel,
 			pwr->pwrlevels[old_level].gpu_freq);
 
-	trace_gpu_frequency(pwrlevel->gpu_freq/1000, 0);
+	KGSL_TRACE_GPU_FREQ(pwrlevel->gpu_freq/1000, 0);
+
+	/*  Update the bus after GPU clock decreases. */
+	if (new_level > old_level)
+		kgsl_bus_update(device, KGSL_BUS_VOTE_ON);
 
 	/*
 	 * Some targets do not support the bandwidth requirement of
@@ -406,8 +413,9 @@ static void kgsl_pwrctrl_min_pwrlevel_set(struct kgsl_device *device,
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 
 	mutex_lock(&device->mutex);
-	if (level >= pwr->num_pwrlevels)
-		level = pwr->num_pwrlevels - 1;
+
+	if (level > pwr->min_render_pwrlevel)
+		level = pwr->min_render_pwrlevel;
 
 	/* You can't set a minimum power level lower than the maximum */
 	if (level < pwr->max_pwrlevel)
@@ -1312,8 +1320,30 @@ int kgsl_pwrctrl_axi(struct kgsl_device *device, bool state)
 	return 0;
 }
 
-static int enable_regulator(struct device *dev, struct regulator *regulator,
-		const char *name)
+int kgsl_pwrctrl_enable_cx_gdsc(struct kgsl_device *device, struct regulator *regulator)
+{
+	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
+	int ret;
+
+	if (IS_ERR_OR_NULL(regulator))
+		return 0;
+
+	ret = wait_for_completion_timeout(&pwr->cx_gdsc_gate, msecs_to_jiffies(5000));
+	if (!ret) {
+		dev_err(device->dev, "GPU CX wait timeout. Dumping CX votes:\n");
+		/* Dump the cx regulator consumer list */
+		qcom_clk_dump(NULL, regulator, false);
+	}
+
+	ret = regulator_enable(regulator);
+	if (ret)
+		dev_err(device->dev, "Failed to enable CX regulator: %d\n", ret);
+
+	pwr->cx_gdsc_wait = false;
+	return ret;
+}
+
+static int kgsl_pwtctrl_enable_gx_gdsc(struct kgsl_device *device, struct regulator *regulator)
 {
 	int ret;
 
@@ -1322,8 +1352,27 @@ static int enable_regulator(struct device *dev, struct regulator *regulator,
 
 	ret = regulator_enable(regulator);
 	if (ret)
-		dev_err(dev, "Unable to enable regulator %s: %d\n", name, ret);
+		dev_err(device->dev, "Failed to enable GX regulator: %d\n", ret);
 	return ret;
+}
+
+void kgsl_pwrctrl_disable_cx_gdsc(struct kgsl_device *device, struct regulator *regulator)
+{
+	if (IS_ERR_OR_NULL(regulator))
+		return;
+
+	reinit_completion(&device->pwrctrl.cx_gdsc_gate);
+	device->pwrctrl.cx_gdsc_wait = true;
+	regulator_disable(regulator);
+}
+
+static void kgsl_pwrctrl_disable_gx_gdsc(struct kgsl_device *device, struct regulator *regulator)
+{
+	if (IS_ERR_OR_NULL(regulator))
+		return;
+
+	if (!kgsl_regulator_disable_wait(regulator, 200))
+		dev_err(device->dev, "Regulator vdd is stuck on\n");
 }
 
 static int enable_regulators(struct kgsl_device *device)
@@ -1334,15 +1383,14 @@ static int enable_regulators(struct kgsl_device *device)
 	if (test_and_set_bit(KGSL_PWRFLAGS_POWER_ON, &pwr->power_flags))
 		return 0;
 
-	ret = enable_regulator(&device->pdev->dev, pwr->cx_gdsc, "vddcx");
+	ret = kgsl_pwrctrl_enable_cx_gdsc(device, pwr->cx_gdsc);
 	if (!ret) {
 		/* Set parent in retention voltage to power up vdd supply */
 		ret = kgsl_regulator_set_voltage(device->dev,
 				pwr->gx_gdsc_parent,
 				pwr->gx_gdsc_parent_min_corner);
 		if (!ret)
-			ret = enable_regulator(&device->pdev->dev,
-					pwr->gx_gdsc, "vdd");
+			ret = kgsl_pwtctrl_enable_gx_gdsc(device, pwr->gx_gdsc);
 	}
 
 	if (ret) {
@@ -1373,10 +1421,8 @@ static int kgsl_pwrctrl_pwrrail(struct kgsl_device *device, bool state)
 		if (test_and_clear_bit(KGSL_PWRFLAGS_POWER_ON,
 			&pwr->power_flags)) {
 			trace_kgsl_rail(device, state);
-			if (!kgsl_regulator_disable_wait(pwr->gx_gdsc, 200))
-				dev_err(device->dev, "Regulator vdd is stuck on\n");
-			if (!kgsl_regulator_disable_wait(pwr->cx_gdsc, 200))
-				dev_err(device->dev, "Regulator vddcx is stuck on\n");
+			kgsl_pwrctrl_disable_gx_gdsc(device, pwr->gx_gdsc);
+			kgsl_pwrctrl_disable_cx_gdsc(device, pwr->cx_gdsc);
 		}
 	} else
 		status = enable_regulators(device);
@@ -1393,11 +1439,15 @@ void kgsl_pwrctrl_irq(struct kgsl_device *device, bool state)
 			&pwr->power_flags)) {
 			trace_kgsl_irq(device, state);
 			enable_irq(pwr->interrupt_num);
+			if (device->freq_limiter_intr_num > 0)
+				enable_irq(device->freq_limiter_intr_num);
 		}
 	} else {
 		if (test_and_clear_bit(KGSL_PWRFLAGS_IRQ_ON,
 			&pwr->power_flags)) {
 			trace_kgsl_irq(device, state);
+			if (device->freq_limiter_intr_num > 0)
+				disable_irq(device->freq_limiter_intr_num);
 			if (in_interrupt())
 				disable_irq_nosync(pwr->interrupt_num);
 			else
@@ -1561,8 +1611,6 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 	pwr->thermal_pwrlevel = 0;
 	pwr->thermal_pwrlevel_floor = pwr->num_pwrlevels - 1;
 
-	pwr->wakeup_maxpwrlevel = 0;
-
 	result = dev_pm_qos_add_request(&pdev->dev, &pwr->sysfs_thermal_req,
 			DEV_PM_QOS_MAX_FREQUENCY,
 			PM_QOS_MAX_FREQUENCY_DEFAULT_VALUE);
@@ -1613,6 +1661,15 @@ int kgsl_pwrctrl_init(struct kgsl_device *device)
 		}
 	}
 
+	init_completion(&pwr->cx_gdsc_gate);
+	complete_all(&pwr->cx_gdsc_gate);
+
+	result = device->ftbl->register_gdsc_notifier(device);
+	if (result) {
+		dev_err(&pdev->dev, "Failed to register gdsc notifier: %d\n", result);
+		return result;
+	}
+
 	pwr->power_flags = 0;
 
 	pm_runtime_enable(&pdev->dev);
@@ -1627,8 +1684,6 @@ void kgsl_pwrctrl_close(struct kgsl_device *device)
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 
 	pwr->power_flags = 0;
-
-	kgsl_bus_close(device);
 
 	if (dev_pm_qos_request_active(&pwr->sysfs_thermal_req))
 		dev_pm_qos_remove_request(&pwr->sysfs_thermal_req);
@@ -1751,12 +1806,7 @@ static int kgsl_pwrctrl_enable(struct kgsl_device *device)
 	struct kgsl_pwrctrl *pwr = &device->pwrctrl;
 	int level, status;
 
-	if (pwr->wakeup_maxpwrlevel) {
-		level = pwr->max_pwrlevel;
-		pwr->wakeup_maxpwrlevel = 0;
-	} else {
-		level = pwr->default_pwrlevel;
-	}
+	level = pwr->default_pwrlevel;
 
 	kgsl_pwrctrl_pwrlevel_change(device, level);
 
@@ -1874,7 +1924,7 @@ static int _wake(struct kgsl_device *device)
 		kgsl_pwrctrl_axi(device, true);
 		kgsl_pwrscale_wake(device);
 		kgsl_pwrctrl_irq(device, true);
-		trace_gpu_frequency(
+		KGSL_TRACE_GPU_FREQ(
 			pwr->pwrlevels[pwr->active_pwrlevel].gpu_freq/1000, 0);
 		fallthrough;
 	case KGSL_STATE_MINBW:
@@ -2048,7 +2098,7 @@ _slumber(struct kgsl_device *device)
 		kgsl_pwrctrl_clk_set_options(device, false);
 		kgsl_pwrctrl_disable(device);
 		kgsl_pwrscale_sleep(device);
-		trace_gpu_frequency(0, 0);
+		KGSL_TRACE_GPU_FREQ(0, 0);
 		kgsl_pwrctrl_set_state(device, KGSL_STATE_SLUMBER);
 		break;
 	case KGSL_STATE_SUSPEND:
@@ -2058,7 +2108,7 @@ _slumber(struct kgsl_device *device)
 		break;
 	case KGSL_STATE_AWARE:
 		kgsl_pwrctrl_disable(device);
-		trace_gpu_frequency(0, 0);
+		KGSL_TRACE_GPU_FREQ(0, 0);
 		kgsl_pwrctrl_set_state(device, KGSL_STATE_SLUMBER);
 		break;
 	default:
@@ -2159,7 +2209,7 @@ int kgsl_pwrctrl_change_state(struct kgsl_device *device, int state)
 	return status;
 }
 
-static void kgsl_pwrctrl_set_state(struct kgsl_device *device,
+void kgsl_pwrctrl_set_state(struct kgsl_device *device,
 				unsigned int state)
 {
 	trace_kgsl_pwr_set_state(device, state);
@@ -2259,31 +2309,6 @@ int kgsl_pwrctrl_set_default_gpu_pwrlevel(struct kgsl_device *device)
 
 	/* Request adjusted DCVS level */
 	return device->ftbl->gpu_clock_set(device, pwr->active_pwrlevel);
-}
-
-/**
- * kgsl_pwrctrl_update_thermal_pwrlevel() - Update GPU thermal power level
- * @device: Pointer to the kgsl_device struct
- */
-void kgsl_pwrctrl_update_thermal_pwrlevel(struct kgsl_device *device)
-{
-	s32 qos_max_freq = dev_pm_qos_read_value(&device->pdev->dev,
-				DEV_PM_QOS_MAX_FREQUENCY);
-	int level = 0;
-
-	if (qos_max_freq != PM_QOS_MAX_FREQUENCY_DEFAULT_VALUE) {
-		level = _get_nearest_pwrlevel(&device->pwrctrl,
-				qos_max_freq * 1000);
-		if (level < 0)
-			return;
-	}
-
-	if (level != device->pwrctrl.thermal_pwrlevel) {
-		trace_kgsl_thermal_constraint(
-			device->pwrctrl.pwrlevels[level].gpu_freq);
-
-		device->pwrctrl.thermal_pwrlevel = level;
-	}
 }
 
 int kgsl_gpu_num_freqs(void)

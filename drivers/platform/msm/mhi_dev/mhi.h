@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /* Copyright (c) 2015-2021, The Linux Foundation. All rights reserved.*/
+/* Copyright (c) 2024-2025 Qualcomm Innovation Center, Inc. All rights reserved.*/
 
 #ifndef __MHI_H
 #define __MHI_H
@@ -7,6 +8,8 @@
 #include <linux/msm_ep_pcie.h>
 #include <linux/ipc_logging.h>
 #include <linux/msm_mhi_dev.h>
+#include <linux/sched.h>
+#include <linux/smp.h>
 
 /**
  * MHI control data structures alloted by the host, including
@@ -120,8 +123,8 @@ struct mhi_dev_gen_ctx {
 /* Transfer ring element */
 struct mhi_dev_transfer_ring_element {
 	uint64_t				data_buf_ptr;
-	uint32_t				len:16;
-	uint32_t				res1:16;
+	uint32_t				len:24;
+	uint32_t				res1:8;
 	uint32_t				chain:1;
 	uint32_t				res2:7;
 	uint32_t				ieob:1;
@@ -185,8 +188,7 @@ enum mhi_dev_cmd_completion_code {
 /* Transfer completion event */
 struct mhi_dev_event_ring_transfer_completion {
 	uint64_t				ptr;
-	uint32_t				len:16;
-	uint32_t				res1:8;
+	uint32_t				len:24;
 	enum mhi_dev_cmd_completion_code	code:8;
 	uint32_t				res2:16;
 	enum mhi_dev_ring_element_type_id	type:8;
@@ -268,9 +270,22 @@ struct mhi_config {
 #define MHI_MASK_ROWS_CH_EV_DB		4
 #define TRB_MAX_DATA_SIZE		8192
 #define MHI_CTRL_STATE			100
+#define MHI_CAP_ID_MASK			GENMASK(31, 24)
+#define MHI_NEXT_PTR_MASK		GENMASK(23, 12)
+#define TIME_CFG_OFFSET			4
+#define PER_CAPABILITY_OFFSET		0x10
+#define MAX_TRB_LEN_BITS		24
+#define MAX_TRB_LEN			((0x1 << MAX_TRB_LEN_BITS) - 1)
+#define MAX_TRB_LEN_CFG_OFFS		0x4
+
+/* Returns the offset from BAR address to the MHI register */
+#define MHI_BAR_OFFSET(x)		(x - 0x100)
+#define MHI_ABS_OFFSET(x)		(x + 0x100)
 
 /* maximum transfer completion events buffer */
 #define NUM_TR_EVENTS_DEFAULT			128
+#define NUM_CMD_EVENTS_DEFAULT			20
+
 
 /* Set flush threshold to 80% of event buf size */
 #define MHI_CMPL_EVT_FLUSH_THRSHLD(n) ((n * 8) / 10)
@@ -354,12 +369,22 @@ enum mhi_dev_ch_operation {
 enum mhi_dev_tr_compl_evt_type {
 	SEND_EVENT_BUFFER,
 	SEND_EVENT_RD_OFFSET,
-	SEND_MSI
+	SEND_MSI,
+	SEND_CMD_CMP,
 };
 
 enum mhi_dev_transfer_type {
 	MHI_DEV_DMA_SYNC,
 	MHI_DEV_DMA_ASYNC,
+};
+
+enum mhi_dev_cap_id {
+	MHI_DEV_INTX_CAP_ID = 1,
+	MHI_DEV_QTIMER_TIME_SYNC_CAP_ID,
+	MHI_DEV_BW_SCALE_CAP_ID,
+	MHI_DEV_TSC_TIME_SYNC_CAP_ID,
+	MHI_DEV_MAX_TRB_LEN_CAP_ID,
+	MHI_DEV_MHI_CAP_MAX_RES,
 };
 
 struct msi_buf_cb_data {
@@ -404,7 +429,7 @@ struct mhi_dev_ring {
 	/* ring_ctx_shadow -> tracking ring_ctx in the host */
 	union mhi_dev_ring_ctx			*ring_ctx_shadow;
 	struct msi_buf_cb_data		msi_buffer;
-	void (*ring_cb)(struct mhi_dev *dev,
+	int (*ring_cb)(struct mhi_dev *dev,
 			union mhi_dev_ring_element_type *el,
 			void *ctx);
 };
@@ -448,6 +473,20 @@ struct event_req {
 	void			(*msi_cb)(void *req);
 	struct list_head	list;
 	u32			flush_num;
+	u32			snd_cmpl;
+	bool		is_cmd_cpl;
+	bool		is_stale;
+};
+
+struct mhi_cmd_cmpl_ctx {
+	/* Indices for completion event buffer */
+	uint32_t			cmd_buf_rp;
+	uint32_t			cmd_buf_wp;
+	uint32_t			cmd_buf_size;
+	bool				mem_allocated;
+	struct list_head	cmd_req_buffers;
+	struct event_req		*ereqs;
+	union mhi_dev_ring_element_type *cmd_events;
 };
 
 struct mhi_dev_channel {
@@ -493,7 +532,11 @@ struct mhi_dev_channel {
 	uint32_t			pend_wr_count;
 	uint32_t			msi_cnt;
 	uint32_t			flush_req_cnt;
+	uint32_t			snd_cmpl_cnt;
+	uint32_t			pend_flush_cnt;
 	bool				skip_td;
+	bool				db_pending;
+	bool				reset_pending;
 };
 
 /* Structure for mhi device operations */
@@ -548,6 +591,7 @@ struct mhi_dev {
 	struct mhi_dev_ring		*ring;
 	int				mhi_irq;
 	struct mhi_dev_channel		*ch;
+	struct mhi_cmd_cmpl_ctx			*cmd_ctx;
 
 	int				ctrl_int;
 	int				cmd_int;
@@ -674,11 +718,13 @@ extern void *mhi_ipc_log;
 
 #define mhi_log(_msg_lvl, _msg, ...) do { \
 	if (_msg_lvl >= mhi_msg_lvl) { \
-		pr_err("[%s] "_msg, __func__, ##__VA_ARGS__); \
+		pr_err("[0x%x %s][CPU:%d][%s] "_msg, bhi_imgtxdb, \
+				__func__, smp_processor_id(), current->comm, ##__VA_ARGS__);\
 	} \
 	if (mhi_ipc_log && (_msg_lvl >= mhi_ipc_msg_lvl)) { \
 		ipc_log_string(mhi_ipc_log,                     \
-		"[0x%x %s] " _msg, bhi_imgtxdb, __func__, ##__VA_ARGS__);     \
+		"[0x%x %s][CPU:%d][%s] " _msg, bhi_imgtxdb, __func__,\
+		smp_processor_id(), current->comm, ##__VA_ARGS__);\
 	} \
 } while (0)
 
@@ -774,7 +820,7 @@ int mhi_dev_add_element(struct mhi_dev_ring *ring,
  * @ring_cb:	callback function.
  */
 void mhi_ring_set_cb(struct mhi_dev_ring *ring,
-			void (*ring_cb)(struct mhi_dev *dev,
+			int (*ring_cb)(struct mhi_dev *dev,
 			union mhi_dev_ring_element_type *el, void *ctx));
 
 /**
@@ -1038,6 +1084,36 @@ int mhi_dev_mmio_get_mhi_state(struct mhi_dev *dev, enum mhi_dev_state *state,
 int mhi_dev_mmio_init(struct mhi_dev *dev);
 
 /**
+ * mhi_dev_is_cap_populated - If MISCOFF register contains expected value,
+ * capabilities are already exposed by the bootloader. Otherwise, HLOS should
+ * program the needed capabilities. This implementation is based on the fact
+ * that Qtimer capability is present on all the targets as the first capability.
+ *
+ * @dev:	MHI Dev structure.
+ * @mhi_first_cap_offs: First capability offset
+ * @cap_id:	Capability ID.
+ */
+bool mhi_dev_is_cap_populated(struct mhi_dev *dev, u32 mhi_first_cap_offs,
+			      enum mhi_dev_cap_id cap_id);
+
+/**
+ * mhi_dev_configure_time_sync_cap - Configure timesync capability, if not
+ * programmed by bootloader
+ *
+ * @dev:	MHI Dev structure.
+ * @mhi_first_cap_offs: First capability offset
+ */
+void mhi_dev_configure_time_sync_cap(struct mhi_dev *dev, u32 mhi_first_cap_offs);
+
+/**
+ * mhi_dev_configure_max_trb_len - Configure max TRB length, if not programmed
+ * by PBL.
+ *
+ * @dev:	MHI Dev structure.
+ */
+void mhi_dev_configure_max_trb_len(struct mhi_dev *dev);
+
+/**
  * mhi_dev_update_ner() - Update the number of event rings (NER) programmed by
  *		the host.
  * @dev:	MHI device structure.
@@ -1151,4 +1227,10 @@ void mhi_uci_chan_state_notify(struct mhi_dev *mhi,
 		enum mhi_client_channel ch_id, enum mhi_ctrl_info ch_state);
 
 void mhi_dev_pm_relax(void);
+
+int  mhi_edma_release(void);
+
+int  mhi_edma_status(void);
+
+int mhi_edma_init(struct device *dev);
 #endif /* _MHI_H */

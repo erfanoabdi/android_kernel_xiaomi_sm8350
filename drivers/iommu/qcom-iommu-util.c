@@ -6,10 +6,9 @@
 #include <linux/module.h>
 #include <linux/slab.h>
 #include <linux/qcom-iommu-util.h>
+#include <linux/qcom-io-pgtable.h>
 #include <linux/dma-mapping-fast.h>
 #include "qcom-dma-iommu-generic.h"
-#include "qcom-io-pgtable.h"
-
 
 struct qcom_iommu_range_prop_cb_data {
 	int (*range_prop_entry_cb_fn)(const __be32 *p, int naddr, int nsize, void *arg);
@@ -348,6 +347,17 @@ int qcom_iommu_get_msi_size(struct device *dev, u32 *msi_size)
 	return of_property_read_u32(np, "qcom,iommu-msi-size", msi_size);
 }
 
+int qcom_iommu_get_asid_nr(struct iommu_domain *domain)
+{
+	struct qcom_iommu_ops *ops = to_qcom_iommu_ops(domain->ops);
+
+	if (unlikely(ops->get_asid_nr == NULL))
+		return -EINVAL;
+
+	return ops->get_asid_nr(domain);
+}
+EXPORT_SYMBOL(qcom_iommu_get_asid_nr);
+
 struct io_pgtable_ops *qcom_alloc_io_pgtable_ops(enum io_pgtable_fmt fmt,
 				struct qcom_io_pgtable_info *pgtbl_info,
 				void *cookie)
@@ -452,7 +462,7 @@ static initcall_t init_table[] __initdata = {
 };
 
 static exitcall_t exit_table[] = {
-	dma_mapping_fast_exit,
+	NULL, /* dma_mapping_fast */
 	qcom_dma_iommu_generic_driver_exit,
 	NULL, /* lpae_do_selftests */
 	NULL,

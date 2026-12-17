@@ -12,7 +12,7 @@
 #include <linux/msm_rtb.h>
 
 /* RIMPS Register offsets */
-#define RIMPS_IPC_CHAN_SUPPORTED	2
+#define RIMPS_IPC_CHAN_SUPPORTED	3
 #define RIMPS_SEND_IRQ_OFFSET		0xC
 #define RIMPS_SEND_IRQ_VAL		BIT(28)
 #define RIMPS_CLEAR_IRQ_OFFSET		0x308
@@ -44,6 +44,7 @@ static irqreturn_t qcom_rimps_rx_interrupt(int irq, void *p)
 	struct qcom_rimps_ipc *rimps_ipc;
 	u32 val;
 	int i;
+	unsigned long flags;
 
 	rimps_ipc = p;
 
@@ -59,10 +60,11 @@ static irqreturn_t qcom_rimps_rx_interrupt(int irq, void *p)
 				(i * RIMPS_CLOCK_DOMAIN_OFFSET));
 			/* Make sure register write is complete before proceeding */
 			mb();
-
+			spin_lock_irqsave(&rimps_ipc->chans[i].lock, flags);
 			if (rimps_ipc->chans[i].con_priv)
 				mbox_chan_received_data(&rimps_ipc->chans[i]
 							, NULL);
+			spin_unlock_irqrestore(&rimps_ipc->chans[i].lock, flags);
 		}
 	}
 
@@ -71,7 +73,11 @@ static irqreturn_t qcom_rimps_rx_interrupt(int irq, void *p)
 
 static void qcom_rimps_mbox_shutdown(struct mbox_chan *chan)
 {
+	unsigned long flags;
+
+	spin_lock_irqsave(&chan->lock, flags);
 	chan->con_priv = NULL;
+	spin_unlock_irqrestore(&chan->lock, flags);
 }
 
 static int qcom_rimps_mbox_send_data(struct mbox_chan *chan, void *data)
@@ -166,6 +172,7 @@ static int qcom_rimps_probe(struct platform_device *pdev)
 		dev_err(&pdev->dev, "Failed to ioremap the rimps rx irq addr\n");
 		return -ENOMEM;
 	}
+	rimps_ipc->num_chan = resource_size(res)/RIMPS_CLOCK_DOMAIN_OFFSET;
 
 	rimps_ipc->irq = platform_get_irq(pdev, 0);
 	if (rimps_ipc->irq < 0) {
@@ -173,7 +180,6 @@ static int qcom_rimps_probe(struct platform_device *pdev)
 		return rimps_ipc->irq;
 	}
 
-	rimps_ipc->num_chan = RIMPS_IPC_CHAN_SUPPORTED;
 	ret = qcom_rimps_ipc_setup_mbox(rimps_ipc);
 	if (ret) {
 		dev_err(&pdev->dev, "Failed to create mailbox\n");
@@ -217,6 +223,7 @@ static struct platform_driver qcom_rimps_driver = {
 	.driver = {
 		.name = "qcom_rimps",
 		.of_match_table = qcom_rimps_of_match,
+		.suppress_bind_attrs = true,
 	},
 };
 

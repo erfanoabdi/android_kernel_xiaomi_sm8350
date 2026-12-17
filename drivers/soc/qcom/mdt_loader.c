@@ -12,11 +12,45 @@
 #include <linux/firmware.h>
 #include <linux/kernel.h>
 #include <linux/module.h>
+#include <linux/overflow.h>
 #include <linux/qcom_scm.h>
 #include <linux/sizes.h>
 #include <linux/slab.h>
 #include <linux/dma-mapping.h>
 #include <linux/soc/qcom/mdt_loader.h>
+
+static bool mdt_header_valid(const struct firmware *fw)
+{
+	const struct elf32_hdr *ehdr;
+	size_t phend;
+	size_t shend;
+
+	if (fw->size < sizeof(*ehdr))
+		return false;
+
+	ehdr = (struct elf32_hdr *)fw->data;
+
+	if (memcmp(ehdr->e_ident, ELFMAG, SELFMAG))
+		return false;
+
+	if (ehdr->e_phentsize != sizeof(struct elf32_phdr))
+		return false;
+
+	phend = size_add(size_mul(sizeof(struct elf32_phdr), ehdr->e_phnum), ehdr->e_phoff);
+	if (phend > fw->size)
+		return false;
+
+	if (ehdr->e_shentsize || ehdr->e_shnum) {
+		if (ehdr->e_shentsize != sizeof(struct elf32_shdr))
+			return false;
+
+		shend = size_add(size_mul(sizeof(struct elf32_shdr), ehdr->e_shnum), ehdr->e_shoff);
+		if (shend > fw->size)
+			return false;
+	}
+
+	return true;
+}
 
 static bool mdt_phdr_valid(const struct elf32_phdr *phdr)
 {
@@ -67,6 +101,9 @@ ssize_t qcom_mdt_get_size(const struct firmware *fw)
 	phys_addr_t max_addr = 0;
 	int i;
 
+	if (!mdt_header_valid(fw))
+		return -EINVAL;
+
 	ehdr = (struct elf32_hdr *)fw->data;
 	phdrs = (struct elf32_phdr *)(ehdr + 1);
 
@@ -106,11 +143,12 @@ EXPORT_SYMBOL_GPL(qcom_mdt_get_size);
  * Return: pointer to data, or ERR_PTR()
  */
 void *qcom_mdt_read_metadata(struct device *dev, const struct firmware *fw, const char *firmware,
-			     size_t *data_len, dma_addr_t *metadata_phys)
+			     size_t *data_len, bool dma_phys_below_32b, dma_addr_t *metadata_phys)
 {
 	const struct elf32_phdr *phdrs;
 	const struct elf32_hdr *ehdr;
 	const struct firmware *seg_fw;
+	struct device *scm_dev = NULL;
 	size_t hash_index;
 	size_t hash_size;
 	size_t ehdr_size;
@@ -118,10 +156,19 @@ void *qcom_mdt_read_metadata(struct device *dev, const struct firmware *fw, cons
 	void *data;
 	int ret;
 
+	if (fw->size < sizeof(struct elf32_hdr)) {
+		dev_err(dev, "Image is too small\n");
+		return ERR_PTR(-EINVAL);
+	}
+
+	if (!mdt_header_valid(fw))
+		return ERR_PTR(-EINVAL);
+
 	ehdr = (struct elf32_hdr *)fw->data;
 	phdrs = (struct elf32_phdr *)(ehdr + 1);
 
-	if (ehdr->e_phnum < 2)
+	if (ehdr->e_phnum < 2 || ehdr->e_phoff > fw->size ||
+	    (sizeof(phdrs) * ehdr->e_phnum > fw->size - ehdr->e_phoff))
 		return ERR_PTR(-EINVAL);
 
 	if (phdrs[0].p_type == PT_LOAD)
@@ -138,15 +185,29 @@ void *qcom_mdt_read_metadata(struct device *dev, const struct firmware *fw, cons
 	ehdr_size = phdrs[0].p_filesz;
 	hash_size = phdrs[hash_index].p_filesz;
 
+	/* Overflow check */
+	if (ehdr_size >  SIZE_MAX - hash_size)
+		return ERR_PTR(-ENOMEM);
+
 	/*
 	 * During the scm call memory protection will be enabled for the meta
 	 * data blob, so make sure it's physically contiguous, 4K aligned and
 	 * non-cachable to avoid XPU violations.
 	 */
-	if (metadata_phys)
-		data = dma_alloc_coherent(dev, ehdr_size + hash_size, metadata_phys, GFP_KERNEL);
-	else
+	if (metadata_phys) {
+		if (!dma_phys_below_32b) {
+			scm_dev = qcom_get_scm_device();
+			if (!scm_dev)
+				return ERR_PTR(-EPROBE_DEFER);
+			data = dma_alloc_coherent(scm_dev, ehdr_size + hash_size,
+					metadata_phys, GFP_KERNEL);
+		} else {
+			data = dma_alloc_coherent(dev, ehdr_size + hash_size,
+						  metadata_phys, GFP_KERNEL);
+		}
+	} else {
 		data = kmalloc(ehdr_size + hash_size, GFP_KERNEL);
+	}
 
 	if (!data)
 		return ERR_PTR(-ENOMEM);
@@ -178,8 +239,12 @@ void *qcom_mdt_read_metadata(struct device *dev, const struct firmware *fw, cons
 
 	return data;
 free_metadata:
-	if (metadata_phys)
-		dma_free_coherent(dev, ehdr_size + hash_size, data, *metadata_phys);
+	if (metadata_phys) {
+		if (!dma_phys_below_32b)
+			dma_free_coherent(scm_dev, ehdr_size + hash_size, data, *metadata_phys);
+		else
+			dma_free_coherent(dev, ehdr_size + hash_size, data, *metadata_phys);
+	}
 	else
 		kfree(data);
 	return ERR_PTR(ret);
@@ -188,7 +253,8 @@ EXPORT_SYMBOL_GPL(qcom_mdt_read_metadata);
 
 static int __qcom_mdt_load(struct device *dev, const struct firmware *fw, const char *firmware,
 			   int pas_id, void *mem_region, phys_addr_t mem_phys, size_t mem_size,
-			   phys_addr_t *reloc_base, bool pas_init, struct qcom_mdt_metadata *mdata)
+			   phys_addr_t *reloc_base, bool pas_init, bool dma_phys_below_32b,
+			   struct qcom_mdt_metadata *mdata)
 {
 	const struct elf32_phdr *phdrs;
 	const struct elf32_phdr *phdr;
@@ -198,6 +264,7 @@ static int __qcom_mdt_load(struct device *dev, const struct firmware *fw, const 
 	phys_addr_t min_addr = PHYS_ADDR_MAX;
 	phys_addr_t max_addr = 0;
 	dma_addr_t metadata_phys;
+	struct device *scm_dev = NULL;
 	size_t metadata_len;
 	size_t fw_name_len;
 	ssize_t offset;
@@ -212,7 +279,10 @@ static int __qcom_mdt_load(struct device *dev, const struct firmware *fw, const 
 	if (!fw || !mem_region || !mem_phys || !mem_size)
 		return -EINVAL;
 
+	if (!mdt_header_valid(fw))
+		return -EINVAL;
 	is_split = qcom_mdt_bins_are_split(fw);
+
 	ehdr = (struct elf32_hdr *)fw->data;
 	phdrs = (struct elf32_phdr *)(ehdr + 1);
 
@@ -225,9 +295,12 @@ static int __qcom_mdt_load(struct device *dev, const struct firmware *fw, const 
 		return -ENOMEM;
 
 	if (pas_init) {
-		metadata = qcom_mdt_read_metadata(dev, fw, firmware, &metadata_len, &metadata_phys);
+		metadata = qcom_mdt_read_metadata(dev, fw, firmware, &metadata_len,
+						  dma_phys_below_32b, &metadata_phys);
 		if (IS_ERR(metadata)) {
 			ret = PTR_ERR(metadata);
+			dev_err(dev, "error %d reading firmware %s metadata\n",
+					ret, fw_name);
 			goto out;
 		}
 
@@ -340,14 +413,23 @@ static int __qcom_mdt_load(struct device *dev, const struct firmware *fw, const 
 	if (reloc_base)
 		*reloc_base = mem_reloc;
 deinit:
-	if (ret || !mdata) {
-		if (ret)
-			qcom_scm_pas_shutdown(pas_id);
-		dma_free_coherent(dev, metadata_len, metadata, metadata_phys);
+	if (ret)
+		qcom_scm_pas_shutdown(pas_id);
+
+	if (!mdata && pas_init) {
+		if (dma_phys_below_32b) {
+			dma_free_coherent(dev, metadata_len, metadata, metadata_phys);
+		} else {
+			scm_dev = qcom_get_scm_device();
+			if (!scm_dev)
+				goto out;
+
+			dma_free_coherent(scm_dev,  metadata_len, metadata, metadata_phys);
+		}
 	}
+
 out:
 	kfree(fw_name);
-
 	return ret;
 }
 
@@ -370,7 +452,7 @@ int qcom_mdt_load(struct device *dev, const struct firmware *fw,
 		  phys_addr_t *reloc_base)
 {
 	return __qcom_mdt_load(dev, fw, firmware, pas_id, mem_region, mem_phys,
-			       mem_size, reloc_base, true, NULL);
+			       mem_size, reloc_base, true, false, NULL);
 }
 EXPORT_SYMBOL_GPL(qcom_mdt_load);
 
@@ -393,7 +475,7 @@ int qcom_mdt_load_no_init(struct device *dev, const struct firmware *fw,
 			  size_t mem_size, phys_addr_t *reloc_base)
 {
 	return __qcom_mdt_load(dev, fw, firmware, pas_id, mem_region, mem_phys,
-			       mem_size, reloc_base, false, NULL);
+			       mem_size, reloc_base, false, false, NULL);
 }
 EXPORT_SYMBOL_GPL(qcom_mdt_load_no_init);
 
@@ -416,10 +498,11 @@ EXPORT_SYMBOL_GPL(qcom_mdt_load_no_init);
  */
 int qcom_mdt_load_no_free(struct device *dev, const struct firmware *fw, const char *firmware,
 		  int pas_id, void *mem_region, phys_addr_t mem_phys, size_t mem_size,
-		  phys_addr_t *reloc_base, struct qcom_mdt_metadata *metadata)
+		  phys_addr_t *reloc_base, bool dma_phys_below_32b,
+		  struct qcom_mdt_metadata *metadata)
 {
 	return __qcom_mdt_load(dev, fw, firmware, pas_id, mem_region, mem_phys,
-			       mem_size, reloc_base, true, metadata);
+			       mem_size, reloc_base, true, dma_phys_below_32b, metadata);
 }
 EXPORT_SYMBOL(qcom_mdt_load_no_free);
 
@@ -434,12 +517,24 @@ EXPORT_SYMBOL(qcom_mdt_load_no_free);
  *
  */
 void qcom_mdt_free_metadata(struct device *dev, int pas_id, struct qcom_mdt_metadata *mdata,
-			    int err)
+			    bool dma_phys_below_32b, int err)
 {
+	struct device *scm_dev;
+
 	if (err && qcom_scm_pas_shutdown_retry(pas_id))
 		panic("Panicking, failed to shutdown peripheral %d\n", pas_id);
-	if (mdata)
-		dma_free_coherent(dev, mdata->size, mdata->buf, mdata->buf_phys);
+	if (mdata) {
+		if (!dma_phys_below_32b) {
+			scm_dev = qcom_get_scm_device();
+			if (!scm_dev) {
+				pr_err("%s: scm_dev has not been created!\n", __func__);
+				return;
+			}
+			dma_free_coherent(scm_dev, mdata->size, mdata->buf, mdata->buf_phys);
+		} else {
+			dma_free_coherent(dev, mdata->size, mdata->buf, mdata->buf_phys);
+		}
+	}
 }
 EXPORT_SYMBOL(qcom_mdt_free_metadata);
 

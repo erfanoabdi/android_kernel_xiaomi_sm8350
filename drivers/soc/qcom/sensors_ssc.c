@@ -117,6 +117,13 @@ static void slpi_load_fw(struct work_struct *slpi_ldr_work)
 			dev_err(&pdev->dev, "rproc not found\n");
 			goto fail;
 		}
+		if  (strcmp(firmware_name, "slpi2.mdt") == 0) {
+			ret = rproc_set_firmware(priv->pil_h, firmware_name);
+			if (ret) {
+				dev_err(&pdev->dev, "%s: rproc set firmware failed,\n", __func__);
+				goto fail;
+			}
+		}
 	}
 
 	ret = rproc_boot(priv->pil_h);
@@ -359,7 +366,26 @@ const struct file_operations sensors_ssc_fops = {
 
 static int sensors_ssc_probe(struct platform_device *pdev)
 {
-	int ret = slpi_loader_init_sysfs(pdev);
+	phandle rproc_phandle;
+	struct property *prop;
+	int size;
+	struct rproc *slpi;
+	int ret;
+
+	prop = of_find_property(pdev->dev.of_node, "qcom,rproc-handle",
+				&size);
+	if (!prop) {
+		dev_err(&pdev->dev, "Missing remotproc handle\n");
+		return -ENOPARAM;
+	}
+	rproc_phandle = be32_to_cpup(prop->value);
+	slpi = rproc_get_by_phandle(rproc_phandle);
+	if (!slpi) {
+		dev_err(&pdev->dev, "fail to get rproc\n", __func__);
+		return -EPROBE_DEFER;
+	}
+
+	ret = slpi_loader_init_sysfs(pdev);
 
 	if (ret != 0) {
 		dev_err(&pdev->dev, "%s: Error in initing sysfs\n", __func__);

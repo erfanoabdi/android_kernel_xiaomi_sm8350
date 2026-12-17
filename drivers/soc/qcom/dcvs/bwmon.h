@@ -7,6 +7,7 @@
 #define _QCOM_BWMON_H
 
 #include <linux/kernel.h>
+#include <linux/notifier.h>
 #include <soc/qcom/dcvs.h>
 
 #define NUM_MBPS_ZONES		10
@@ -63,6 +64,7 @@ struct bw_hwmon {
 	struct hwmon_node	*node;
 	ktime_t			last_update_ts;
 	struct work_struct	work;
+	struct notifier_block	pm_nb;
 	bool			is_active;
 	unsigned long		up_wake_mbps;
 	unsigned long		down_wake_mbps;
@@ -107,6 +109,7 @@ struct hwmon_node {
 	unsigned int		hyst_trigger_count;
 	unsigned int		hyst_length;
 	unsigned int		idle_mbps;
+	unsigned int		ab_scale;
 	unsigned int		mbps_zones[NUM_MBPS_ZONES];
 	unsigned long		prev_ab;
 	unsigned long		bytes;

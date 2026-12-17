@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2002,2007-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <asm/cacheflush.h>
@@ -132,6 +133,20 @@ static ssize_t mem_entry_sysfs_show(struct kobject *kobj,
 	return pattr->show(priv, pattr->memtype, buf);
 }
 
+struct deferred_work {
+	struct kgsl_process_private *private;
+	struct work_struct work;
+};
+
+static void process_private_deferred_put(struct work_struct *work)
+{
+	struct deferred_work *free_work =
+		container_of(work, struct deferred_work, work);
+
+	kgsl_process_private_put(free_work->private);
+	kfree(free_work);
+}
+
 static ssize_t memtype_sysfs_show(struct kobject *kobj,
 	struct attribute *attr, char *buf)
 {
@@ -140,9 +155,29 @@ static ssize_t memtype_sysfs_show(struct kobject *kobj,
 	struct kgsl_mem_entry *entry;
 	u64 size = 0;
 	int id = 0;
+	struct deferred_work *work = kzalloc(sizeof(struct deferred_work),
+			GFP_KERNEL);
+
+	if (!work)
+		return -ENOMEM;
 
 	priv = container_of(kobj, struct kgsl_process_private, kobj_memtype);
 	memtype = container_of(attr, struct kgsl_memtype, attr);
+
+	/*
+	 * Take a process refcount here and put it back in a deferred manner.
+	 * This is to avoid a deadlock where we put back last reference of the
+	 * process private (via kgsl_mem_entry_put) here and end up trying to
+	 * remove sysfs kobject while we are still in the middle of reading one
+	 * of the sysfs files.
+	 */
+	if (!kgsl_process_private_get(priv)) {
+		kfree(work);
+		return -ENOENT;
+	}
+
+	work->private = priv;
+	INIT_WORK(&work->work, process_private_deferred_put);
 
 	spin_lock(&priv->mem_lock);
 	for (entry = idr_get_next(&priv->mem_idr, &id); entry;
@@ -165,6 +200,8 @@ static ssize_t memtype_sysfs_show(struct kobject *kobj,
 	}
 	spin_unlock(&priv->mem_lock);
 
+	queue_work(kgsl_driver.lockless_workqueue, &work->work);
+
 	return scnprintf(buf, PAGE_SIZE, "%llu\n", size);
 }
 
@@ -184,6 +221,26 @@ imported_mem_show(struct kgsl_process_private *priv,
 	struct kgsl_mem_entry *entry;
 	uint64_t imported_mem = 0;
 	int id = 0;
+	struct deferred_work *work = kzalloc(sizeof(struct deferred_work),
+		GFP_KERNEL);
+
+	if (!work)
+		return -ENOMEM;
+
+	/*
+	 * Take a process refcount here and put it back in a deferred manner.
+	 * This is to avoid a deadlock where we put back last reference of the
+	 * process private (via kgsl_mem_entry_put) here and end up trying to
+	 * remove sysfs kobject while we are still in the middle of reading one
+	 * of the sysfs files.
+	 */
+	if (!kgsl_process_private_get(priv)) {
+		kfree(work);
+		return -ENOENT;
+	}
+
+	work->private = priv;
+	INIT_WORK(&work->work, process_private_deferred_put);
 
 	spin_lock(&priv->mem_lock);
 	for (entry = idr_get_next(&priv->mem_idr, &id); entry;
@@ -217,6 +274,8 @@ imported_mem_show(struct kgsl_process_private *priv,
 		spin_lock(&priv->mem_lock);
 	}
 	spin_unlock(&priv->mem_lock);
+
+	queue_work(kgsl_driver.lockless_workqueue, &work->work);
 
 	return scnprintf(buf, PAGE_SIZE, "%llu\n", imported_mem);
 }
@@ -478,7 +537,7 @@ static vm_fault_t kgsl_paged_vmfault(struct kgsl_memdesc *memdesc,
 			((struct kgsl_mem_entry *)vma->vm_private_data)->priv;
 
 		/* We are here because page was reclaimed */
-		memdesc->priv |= KGSL_MEMDESC_SKIP_RECLAIM;
+		SET_FLAG(KGSL_MEMDESC_SKIP_RECLAIM, &memdesc->priv);
 		spin_unlock(&memdesc->lock);
 
 		page = shmem_read_mapping_page_gfp(
@@ -529,7 +588,7 @@ done:
 
 #include <soc/qcom/secure_buffer.h>
 
-static int lock_sgt(struct sg_table *sgt, u64 size)
+int kgsl_lock_sgt(struct sg_table *sgt, u64 size)
 {
 	int dest_perms = PERM_READ | PERM_WRITE;
 	int source_vm = VMID_HLOS;
@@ -559,7 +618,7 @@ static int lock_sgt(struct sg_table *sgt, u64 size)
 	return 0;
 }
 
-static int unlock_sgt(struct sg_table *sgt)
+int kgsl_unlock_sgt(struct sg_table *sgt)
 {
 	int dest_perms = PERM_READ | PERM_WRITE | PERM_EXEC;
 	int source_vm = VMID_CP_PIXEL;
@@ -588,7 +647,25 @@ static int kgsl_paged_map_kernel(struct kgsl_memdesc *memdesc)
 
 	mutex_lock(&kernel_map_global_lock);
 	if ((!memdesc->hostptr) && (memdesc->pages != NULL)) {
-		pgprot_t page_prot = pgprot_writecombine(PAGE_KERNEL);
+		pgprot_t page_prot;
+		int cache;
+
+		/* Determine user-side caching policy */
+		cache = kgsl_memdesc_get_cachemode(memdesc);
+		switch (cache) {
+		case KGSL_CACHEMODE_WRITETHROUGH:
+			page_prot = PAGE_KERNEL;
+			WARN_ONCE(1, "WRITETHROUGH is deprecated for arm64");
+			break;
+		case KGSL_CACHEMODE_WRITEBACK:
+			page_prot = PAGE_KERNEL;
+			break;
+		case KGSL_CACHEMODE_UNCACHED:
+		case KGSL_CACHEMODE_WRITECOMBINE:
+		default:
+			page_prot = pgprot_writecombine(PAGE_KERNEL);
+			break;
+		}
 
 		memdesc->hostptr = vmap(memdesc->pages, memdesc->page_count,
 					VM_IOREMAP, page_prot);
@@ -723,10 +800,10 @@ void kgsl_memdesc_init(struct kgsl_device *device,
 
 	if (kgsl_mmu_has_feature(device, KGSL_MMU_NEED_GUARD_PAGE) ||
 		(flags & KGSL_MEMFLAGS_GUARD_PAGE))
-		memdesc->priv |= KGSL_MEMDESC_GUARD_PAGE;
+		SET_FLAG(KGSL_MEMDESC_GUARD_PAGE, &memdesc->priv);
 
 	if (flags & KGSL_MEMFLAGS_SECURE)
-		memdesc->priv |= KGSL_MEMDESC_SECURE;
+		SET_FLAG(KGSL_MEMDESC_SECURE, &memdesc->priv);
 
 	memdesc->flags = flags;
 	memdesc->dev = &device->pdev->dev;
@@ -769,7 +846,7 @@ void kgsl_free_secure_page(struct page *page)
 	sg_init_table(&sgl, 1);
 	sg_set_page(&sgl, page, PAGE_SIZE, 0);
 
-	unlock_sgt(&sgt);
+	kgsl_unlock_sgt(&sgt);
 	__free_page(page);
 }
 
@@ -791,7 +868,7 @@ struct page *kgsl_alloc_secure_page(void)
 	sg_init_table(&sgl, 1);
 	sg_set_page(&sgl, page, PAGE_SIZE, 0);
 
-	status = lock_sgt(&sgt, PAGE_SIZE);
+	status = kgsl_lock_sgt(&sgt, PAGE_SIZE);
 	if (status) {
 		if (status == -EADDRNOTAVAIL)
 			return NULL;
@@ -967,6 +1044,9 @@ static void kgsl_contiguous_free(struct kgsl_memdesc *memdesc)
 	if (!memdesc->hostptr)
 		return;
 
+	if (TEST_FLAG(KGSL_MEMDESC_MAPPED, &memdesc->priv))
+		return;
+
 	atomic_long_sub(memdesc->size, &kgsl_driver.stats.coherent);
 
 	_kgsl_contiguous_free(memdesc);
@@ -1011,6 +1091,7 @@ static int kgsl_memdesc_file_setup(struct kgsl_memdesc *memdesc, uint64_t size)
 		return ret;
 	}
 
+	mapping_set_unevictable(memdesc->shmem_filp->f_mapping);
 	return 0;
 }
 
@@ -1202,8 +1283,12 @@ static void kgsl_free_secure_system_pages(struct kgsl_memdesc *memdesc)
 {
 	int i;
 	struct scatterlist *sg;
-	int ret = unlock_sgt(memdesc->sgt);
+	int ret;
 
+	if (TEST_FLAG(KGSL_MEMDESC_MAPPED, &memdesc->priv))
+		return;
+
+	ret = kgsl_unlock_sgt(memdesc->sgt);
 	if (ret) {
 		/*
 		 * Unlock of the secure buffer failed. This buffer will
@@ -1232,8 +1317,12 @@ static void kgsl_free_secure_system_pages(struct kgsl_memdesc *memdesc)
 
 static void kgsl_free_secure_pages(struct kgsl_memdesc *memdesc)
 {
-	int ret = unlock_sgt(memdesc->sgt);
+	int ret;
 
+	if (TEST_FLAG(KGSL_MEMDESC_MAPPED, &memdesc->priv))
+		return;
+
+	ret = kgsl_unlock_sgt(memdesc->sgt);
 	if (ret) {
 		/*
 		 * Unlock of the secure buffer failed. This buffer will
@@ -1262,6 +1351,9 @@ static void kgsl_free_pages(struct kgsl_memdesc *memdesc)
 	kgsl_paged_unmap_kernel(memdesc);
 	WARN_ON(memdesc->hostptr);
 
+	if (TEST_FLAG(KGSL_MEMDESC_MAPPED, &memdesc->priv))
+		return;
+
 	atomic_long_sub(memdesc->size, &kgsl_driver.stats.page_alloc);
 
 	_kgsl_free_pages(memdesc, memdesc->page_count);
@@ -1280,6 +1372,9 @@ static void kgsl_free_system_pages(struct kgsl_memdesc *memdesc)
 	kgsl_paged_unmap_kernel(memdesc);
 	WARN_ON(memdesc->hostptr);
 
+	if (TEST_FLAG(KGSL_MEMDESC_MAPPED, &memdesc->priv))
+		return;
+
 	atomic_long_sub(memdesc->size, &kgsl_driver.stats.page_alloc);
 
 	for (i = 0; i < memdesc->page_count; i++)
@@ -1293,9 +1388,6 @@ static void kgsl_free_system_pages(struct kgsl_memdesc *memdesc)
 void kgsl_unmap_and_put_gpuaddr(struct kgsl_memdesc *memdesc)
 {
 	if (!memdesc->size || !memdesc->gpuaddr)
-		return;
-
-	if (WARN_ON(kgsl_memdesc_is_global(memdesc)))
 		return;
 
 	/*
@@ -1324,6 +1416,7 @@ static const struct kgsl_memdesc_ops kgsl_contiguous_ops = {
 static const struct kgsl_memdesc_ops kgsl_secure_system_ops = {
 	.free = kgsl_free_secure_system_pages,
 	/* FIXME: Make sure vmflags / vmfault does the right thing here */
+	.put_gpuaddr = kgsl_unmap_and_put_gpuaddr,
 };
 
 static const struct kgsl_memdesc_ops kgsl_secure_page_ops = {
@@ -1404,7 +1497,7 @@ static int kgsl_alloc_secure_pages(struct kgsl_device *device,
 		return -EINVAL;
 
 	kgsl_memdesc_init(device, memdesc, flags);
-	memdesc->priv |= priv;
+	atomic_or(priv, &memdesc->priv);
 
 	if (priv & KGSL_MEMDESC_SYSMEM) {
 		memdesc->ops = &kgsl_secure_system_ops;
@@ -1435,7 +1528,7 @@ static int kgsl_alloc_secure_pages(struct kgsl_device *device,
 	/* Now that we've moved to a sg table don't need the pages anymore */
 	kvfree(pages);
 
-	ret = lock_sgt(sgt, size);
+	ret = kgsl_lock_sgt(sgt, size);
 	if (ret) {
 		if (ret != -EADDRNOTAVAIL)
 			kgsl_free_pages_from_sgt(memdesc);
@@ -1466,7 +1559,7 @@ static int kgsl_alloc_pages(struct kgsl_device *device,
 		return -EINVAL;
 
 	kgsl_memdesc_init(device, memdesc, flags);
-	memdesc->priv |= priv;
+	atomic_or(priv, &memdesc->priv);
 
 	if (priv & KGSL_MEMDESC_SYSMEM) {
 		memdesc->ops = &kgsl_system_ops;
@@ -1526,7 +1619,7 @@ static int kgsl_alloc_contiguous(struct kgsl_device *device,
 		return -EINVAL;
 
 	kgsl_memdesc_init(device, memdesc, flags);
-	memdesc->priv |= priv;
+	atomic_or(priv, &memdesc->priv);
 
 	memdesc->ops = &kgsl_contiguous_ops;
 	ret = _kgsl_alloc_contiguous(&device->pdev->dev, memdesc, size, 0);
@@ -1584,43 +1677,50 @@ int kgsl_allocate_kernel(struct kgsl_device *device,
 	return 0;
 }
 
+int kgsl_memdesc_init_fixed(struct kgsl_device *device,
+		struct platform_device *pdev, const char *resource,
+		struct kgsl_memdesc *memdesc)
+{
+	u32 entry[2];
+
+	if (of_property_read_u32_array(pdev->dev.of_node,
+		resource, entry, 2))
+		return -ENODEV;
+
+	kgsl_memdesc_init(device, memdesc, 0);
+	memdesc->physaddr = entry[0];
+	memdesc->size = entry[1];
+
+	return kgsl_memdesc_sg_dma(memdesc, entry[0], entry[1]);
+}
+
 struct kgsl_memdesc *kgsl_allocate_global_fixed(struct kgsl_device *device,
 		const char *resource, const char *name)
 {
-	struct kgsl_global_memdesc *md;
-	u32 entry[2];
+	struct kgsl_global_memdesc *gmd = kzalloc(sizeof(*gmd), GFP_KERNEL);
 	int ret;
 
-	if (of_property_read_u32_array(device->pdev->dev.of_node,
-		resource, entry, 2))
-		return ERR_PTR(-ENODEV);
-
-	md = kzalloc(sizeof(*md), GFP_KERNEL);
-	if (!md)
+	if (!gmd)
 		return ERR_PTR(-ENOMEM);
 
-	kgsl_memdesc_init(device, &md->memdesc, 0);
-	md->memdesc.priv = KGSL_MEMDESC_GLOBAL;
-	md->memdesc.physaddr = entry[0];
-	md->memdesc.size = entry[1];
-
-	ret = kgsl_memdesc_sg_dma(&md->memdesc, entry[0], entry[1]);
+	ret = kgsl_memdesc_init_fixed(device, device->pdev, resource,
+			&gmd->memdesc);
 	if (ret) {
-		kfree(md);
+		kfree(gmd);
 		return ERR_PTR(ret);
 	}
 
-	md->name = name;
+	atomic_set(&gmd->memdesc.priv, KGSL_MEMDESC_GLOBAL);
+	gmd->name = name;
 
 	/*
 	 * No lock here, because this function is only called during probe/init
 	 * while the caller is holding the mutex
 	 */
-	list_add_tail(&md->node, &device->globals);
+	list_add_tail(&gmd->node, &device->globals);
+	kgsl_mmu_map_global(device, &gmd->memdesc, 0);
 
-	kgsl_mmu_map_global(device, &md->memdesc, 0);
-
-	return &md->memdesc;
+	return &gmd->memdesc;
 }
 
 static struct kgsl_memdesc *

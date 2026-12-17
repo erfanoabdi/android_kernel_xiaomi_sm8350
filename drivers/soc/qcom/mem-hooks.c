@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
+ *
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
+ *
+ * Took is_el1_instruction_abort() from arch/arm64/mm/fault.c
+ * Copyright (C) 2012 ARM Ltd
  */
 
 #include <linux/module.h>
@@ -9,6 +14,11 @@
 #include <trace/hooks/signal.h>
 #include <trace/hooks/vmscan.h>
 #include <linux/printk.h>
+#include <linux/dma-mapping.h>
+#include <linux/dma-direct.h>
+#include <trace/hooks/fault.h>
+#include <asm/esr.h>
+#include <asm/ptrace.h>
 
 static unsigned long panic_on_oom_timeout;
 struct task_struct *saved_tsk;
@@ -79,6 +89,39 @@ static void balance_reclaim(void *unused, bool *balance_anon_file_reclaim)
 	*balance_anon_file_reclaim = true;
 }
 
+static void allow_subpage_alloc(void *data, bool *allow_subpage_alloc, struct device *dev,
+				size_t *size)
+{
+	/* Don't enable this when ZONE_DMA32 is present, as the hook isn't needed */
+	if (!zone_dma32_are_empty())
+		return;
+
+	/*
+	 * Only allow an allocation to use the default CMA area for page-sized or smaller
+	 * allocations if (1) the device is not upstream of an IOMMU and (2) one of the
+	 * regular and coherent DMA bit masks hasn't been set to 64 bits.
+	 */
+	if (dev->iommu_group == false && !(dev->coherent_dma_mask == DMA_BIT_MASK(64) &&
+	    dma_get_mask(dev) == DMA_BIT_MASK(64))) {
+		*allow_subpage_alloc = true;
+		*size = PAGE_ALIGN(*size);
+	}
+}
+
+static bool is_el1_instruction_abort(unsigned long esr)
+{
+	return ESR_ELx_EC(esr) == ESR_ELx_EC_IABT_CUR;
+}
+
+static void can_fixup_sea(void *unused, unsigned long addr, unsigned long esr,
+			  struct pt_regs *regs, bool *can_fixup)
+{
+	if (!user_mode(regs) && !is_el1_instruction_abort(esr))
+		*can_fixup = true;
+	else
+		*can_fixup = false;
+}
+
 static int __init init_mem_hooks(void)
 {
 	int ret;
@@ -122,17 +165,24 @@ static int __init init_mem_hooks(void)
 			return ret;
 		}
 	}
+
+	ret = register_trace_android_vh_subpage_dma_contig_alloc(allow_subpage_alloc, NULL);
+	if (ret) {
+		pr_err("Failed to register set_dma_mask hook\n");
+		return ret;
+	}
+
+
+	ret = register_trace_android_vh_try_fixup_sea(can_fixup_sea, NULL);
+	if (ret) {
+		pr_err("Failed to register try_fixup_sea\n");
+		return ret;
+	}
+
 	return 0;
 }
 
-void exit_mem_hooks(void)
-{
-	unregister_trace_android_vh_oom_check_panic(
-			__oom_panic_defer, NULL);
-}
-
 module_init(init_mem_hooks);
-module_exit(exit_mem_hooks);
 
 MODULE_DESCRIPTION("Qualcomm Technologies, Inc. Memory Trace Hook Call-Back Registration");
 MODULE_LICENSE("GPL v2");

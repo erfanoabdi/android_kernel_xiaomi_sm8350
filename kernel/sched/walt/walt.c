@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2016-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/syscore_ops.h>
@@ -383,8 +384,9 @@ update_window_start(struct rq *rq, u64 wallclock, int event)
 
 	delta = wallclock - wrq->window_start;
 	if (delta < 0) {
-		printk_deferred("WALT-BUG CPU%d; wallclock=%llu is lesser than window_start=%llu",
-				rq->cpu, wallclock, wrq->window_start);
+		printk_deferred("WALT-BUG CPU%d; wallclock=%llu(0x%llx) is lesser than window_start=%llu(0x%llx)",
+				rq->cpu, wallclock, wallclock,
+				wrq->window_start, wrq->window_start);
 		WALT_PANIC(1);
 	}
 	if (delta < sched_ravg_window)
@@ -500,7 +502,7 @@ unsigned int walt_big_tasks(int cpu)
 	return wrq->walt_stats.nr_big_tasks;
 }
 
-void clear_walt_request(int cpu)
+static void clear_walt_request(int cpu)
 {
 	struct rq *rq = cpu_rq(cpu);
 	unsigned long flags;
@@ -2123,9 +2125,9 @@ update_task_rq_cpu_cycles(struct task_struct *p, struct rq *rq, int event,
 			time_delta = wallclock - wts->mark_start;
 
 		if ((s64)time_delta < 0) {
-			printk_deferred("WALT-BUG pid=%u CPU%d wallclock=%llu < mark_start=%llu event=%d irqtime=%llu",
-					 p->pid, rq->cpu, wallclock,
-					 wts->mark_start, event, irqtime);
+			printk_deferred("WALT-BUG pid=%u CPU%d wallclock=%llu(0x%llx) < mark_start=%llu(0x%llx) event=%d irqtime=%llu",
+					 p->pid, rq->cpu, wallclock, wallclock,
+					 wts->mark_start, wts->mark_start, event, irqtime);
 			WALT_PANIC((s64)time_delta < 0);
 		}
 
@@ -2195,7 +2197,7 @@ done:
 	run_walt_irq_work(old_window_start, rq);
 }
 
-static void __sched_fork_init(struct task_struct *p)
+static inline void __sched_fork_init(struct task_struct *p)
 {
 	struct walt_task_struct *wts = (struct walt_task_struct *) p->android_vendor_data1;
 
@@ -2360,6 +2362,7 @@ static struct walt_sched_cluster *alloc_new_cluster(const struct cpumask *cpus)
 	cluster->cur_freq		=	1;
 	cluster->max_freq		=	1;
 	cluster->max_possible_freq	=	1;
+	cluster->sibling_cluster	=	-1;
 
 	raw_spin_lock_init(&cluster->load_lock);
 	cluster->cpus = *cpus;
@@ -3074,14 +3077,95 @@ static int create_default_coloc_group(void)
 	return 0;
 }
 
+struct cgroup_subsys_state *apps_cgroup_css;
+struct cgroup *top_app_cg;
+
+static __always_inline bool is_top_app_cgroup_descendant(struct cgroup *cgroup)
+{
+	struct cgroup_subsys_state *apps_css = apps_cgroup_css;
+	struct cgroup_subsys_state *css_iter = NULL;
+	bool top_app_cgroup_present = false;
+
+	/*
+	 * Verify the presence of the "apps/top-app" cgroup. This check is
+	 * necessary because the cgroup might be removed and recreated. Vendor
+	 * hook support, when a cgroup is freed, will eliminate the need for
+	 * this verification.
+	 */
+	css_for_each_child(css_iter, apps_css) {
+		if (strcmp(css_iter->cgroup->kn->name, "top-app") == 0) {
+			top_app_cgroup_present = true;
+			break;
+		}
+	}
+
+	if (top_app_cgroup_present && cgroup_is_descendant(cgroup, top_app_cg) &&
+			(strcmp(cgroup->kn->name, "normal") == 0))
+		return true;
+
+	if (top_app_cgroup_present && cgroup_is_descendant(cgroup, top_app_cg) &&
+			(strcmp(cgroup->kn->name, "latency-sensitive") == 0))
+		return true;
+
+	return false;
+}
+
 static void walt_update_tg_pointer(struct cgroup_subsys_state *css)
 {
-	if (!strcmp(css->cgroup->kn->name, "top-app"))
+	struct cgroup_subsys_state *root_css = &root_task_group.css;
+	struct cgroup_subsys_state *css_iter = NULL;
+	struct cgroup *cur_cg = css->cgroup;
+	bool apps_cgroup_present = false;
+
+	/*
+	 * Verify the presence of the "apps" cgroup. This check is necessary
+	 * because the cgroup might be removed and recreated. Vendor hook
+	 * support, when a cgroup is freed, will eliminate the need for this
+	 * verification.
+	 */
+	css_for_each_child(css_iter, root_css) {
+		if (strcmp(css_iter->cgroup->kn->name, "apps") == 0) {
+			apps_cgroup_present = true;
+			break;
+		}
+	}
+
+	if (!strcmp(cur_cg->kn->name, "apps") && (cur_cg->level == 1)) {
+		apps_cgroup_css = css;
+
+	} else if (!strcmp(cur_cg->kn->name, "top-app")) {
+
+		if (cur_cg->level == 1) {
+			/*
+			 * 'top-app' cgroup that is created at the root level is
+			 * considered as top-app group. Example: /dev/cpuctl/top-app
+			 */
+			walt_init_topapp_tg(css_tg(css));
+
+		} else if ((cur_cg->level == 2) && apps_cgroup_present &&
+				cgroup_is_descendant(cur_cg, apps_cgroup_css->cgroup)) {
+			/*
+			 * 'top-app' cgroup that is created in 'apps' cgroup is
+			 * considered as top-app group. Example: /dev/cpuctl/apps/top-app
+			 */
+			top_app_cg = cur_cg;
+			walt_init_topapp_tg(css_tg(css));
+
+		} else {
+			/*
+			 * Any other 'top-app' cgroup will not be considered as top-app group
+			 */
+			walt_init_tg(css_tg(css));
+		}
+	} else if (apps_cgroup_present && is_top_app_cgroup_descendant(cur_cg)) {
 		walt_init_topapp_tg(css_tg(css));
-	else if (!strcmp(css->cgroup->kn->name, "foreground"))
+
+	} else if (!strcmp(cur_cg->kn->name, "foreground")) {
 		walt_init_foreground_tg(css_tg(css));
-	else
+
+	} else {
 		walt_init_tg(css_tg(css));
+	}
 }
 
 static void android_rvh_cpu_cgroup_online(void *unused, struct cgroup_subsys_state *css)
@@ -3089,7 +3173,9 @@ static void android_rvh_cpu_cgroup_online(void *unused, struct cgroup_subsys_sta
 	if (unlikely(walt_disabled))
 		return;
 
+	rcu_read_lock();
 	walt_update_tg_pointer(css);
+	rcu_read_unlock();
 }
 
 static void android_rvh_cpu_cgroup_attach(void *unused,
@@ -3666,6 +3752,11 @@ static void walt_sched_init_rq(struct rq *rq)
 	}
 	wrq->notif_pending = false;
 
+	wrq->num_mvp_tasks = 0;
+
+	wrq->uclamp_limit[UCLAMP_MIN] = 0;
+	wrq->uclamp_limit[UCLAMP_MAX] = SCHED_CAPACITY_SCALE;
+
 	INIT_LIST_HEAD(&wrq->mvp_tasks);
 }
 
@@ -3749,31 +3840,37 @@ static void walt_cpu_frequency_limits(void *unused, struct cpufreq_policy *polic
  */
 static void android_rvh_update_cpu_capacity(void *unused, int cpu, unsigned long *capacity)
 {
-	unsigned long max_capacity = arch_scale_cpu_capacity(cpu);
+	unsigned long fmax_capacity = arch_scale_cpu_capacity(cpu);
 	unsigned long thermal_pressure = arch_scale_thermal_pressure(cpu);
-	unsigned long thermal_cap;
+	unsigned long thermal_cap, old;
+	unsigned long rt_pressure = fmax_capacity - *capacity;
 	struct walt_sched_cluster *cluster;
-	unsigned long rt_pressure = max_capacity - *capacity;
+	struct rq *rq = cpu_rq(cpu);
 
 	if (unlikely(walt_disabled))
 		return;
 
 	/*
-	 * thermal_pressure = max_capacity - curr_cap_as_per_thermal.
+	 * thermal_pressure = cpu_scale - curr_cap_as_per_thermal.
 	 * so,
-	 * curr_cap_as_per_thermal = max_capacity - thermal_pressure.
+	 * curr_cap_as_per_thermal = cpu_scale - thermal_pressure.
 	 */
 
-	thermal_cap = max_capacity - thermal_pressure;
+	thermal_cap = fmax_capacity - thermal_pressure;
 
 	cluster = cpu_cluster(cpu);
-	/* reduce the max_capacity under cpufreq constraints */
+	/* reduce the fmax_capacity under cpufreq constraints */
 	if (cluster->max_freq != cluster->max_possible_freq)
-		max_capacity = mult_frac(max_capacity, cluster->max_freq,
+		fmax_capacity = mult_frac(fmax_capacity, cluster->max_freq,
 					 cluster->max_possible_freq);
 
-	cpu_rq(cpu)->cpu_capacity_orig = min(max_capacity, thermal_cap);
-	*capacity = cpu_rq(cpu)->cpu_capacity_orig - rt_pressure;
+	old = rq->cpu_capacity_orig;
+	rq->cpu_capacity_orig = min(fmax_capacity, thermal_cap);
+
+	if (old != rq->cpu_capacity_orig)
+		trace_update_cpu_capacity(cpu, rt_pressure, *capacity);
+
+	*capacity = max(rq->cpu_capacity_orig - rt_pressure, 1UL);
 }
 
 static void android_rvh_sched_cpu_starting(void *unused, int cpu)
@@ -3837,7 +3934,10 @@ static void android_rvh_enqueue_task(void *unused, struct rq *rq, struct task_st
 {
 	u64 wallclock = walt_ktime_get_ns();
 	struct walt_task_struct *wts = (struct walt_task_struct *) p->android_vendor_data1;
+	struct walt_rq *wrq = (struct walt_rq *) rq->android_vendor_data1;
 	bool double_enqueue = false;
+	unsigned long min = uclamp_rq_get(rq, UCLAMP_MIN);
+	unsigned long max = uclamp_rq_get(rq, UCLAMP_MAX);
 
 	if (unlikely(walt_disabled))
 		return;
@@ -3870,6 +3970,14 @@ static void android_rvh_enqueue_task(void *unused, struct rq *rq, struct task_st
 
 	if (!double_enqueue)
 		walt_inc_cumulative_runnable_avg(rq, p);
+
+	if ((wrq->uclamp_limit[UCLAMP_MIN] != min) ||
+		(wrq->uclamp_limit[UCLAMP_MAX] != max)) {
+		wrq->uclamp_limit[UCLAMP_MIN] = min;
+		wrq->uclamp_limit[UCLAMP_MAX] = max;
+		waltgov_run_callback(rq, WALT_CPUFREQ_UCLAMP);
+	}
+
 	trace_sched_enq_deq_task(p, 1, cpumask_bits(&p->cpus_mask)[0], is_mvp(wts));
 }
 
@@ -3878,6 +3986,8 @@ static void android_rvh_dequeue_task(void *unused, struct rq *rq, struct task_st
 	struct walt_rq *wrq = (struct walt_rq *) rq->android_vendor_data1;
 	struct walt_task_struct *wts = (struct walt_task_struct *) p->android_vendor_data1;
 	bool double_dequeue = false;
+	unsigned long min = uclamp_rq_get(rq, UCLAMP_MIN);
+	unsigned long max = uclamp_rq_get(rq, UCLAMP_MAX);
 
 	if (unlikely(walt_disabled))
 		return;
@@ -3917,6 +4027,13 @@ static void android_rvh_dequeue_task(void *unused, struct rq *rq, struct task_st
 
 	if (!double_dequeue)
 		walt_dec_cumulative_runnable_avg(rq, p);
+
+	if ((wrq->uclamp_limit[UCLAMP_MIN] != min) ||
+	    (wrq->uclamp_limit[UCLAMP_MAX] != max)) {
+		wrq->uclamp_limit[UCLAMP_MIN] = min;
+		wrq->uclamp_limit[UCLAMP_MAX] = max;
+		waltgov_run_callback(rq, WALT_CPUFREQ_UCLAMP);
+	}
 
 	trace_sched_enq_deq_task(p, 0, cpumask_bits(&p->cpus_mask)[0], is_mvp(wts));
 }
@@ -4134,8 +4251,6 @@ static void android_rvh_sched_exec(void *unused, bool *cond)
 
 static void android_rvh_build_perf_domains(void *unused, bool *eas_check)
 {
-	if (unlikely(walt_disabled))
-		return;
 	*eas_check = true;
 }
 
@@ -4212,10 +4327,15 @@ static int walt_init_stop_handler(void *data)
 	struct task_struct *g, *p;
 	u64 window_start_ns, nr_windows;
 	struct walt_rq *wrq;
+	int level = 0;
 
 	read_lock(&tasklist_lock);
 	for_each_possible_cpu(cpu) {
-		raw_spin_lock(&cpu_rq(cpu)->lock);
+		if (level == 0)
+			raw_spin_lock(&cpu_rq(cpu)->lock);
+		else
+			raw_spin_lock_nested(&cpu_rq(cpu)->lock, level);
+		level++;
 	}
 
 	do_each_thread(g, p) {

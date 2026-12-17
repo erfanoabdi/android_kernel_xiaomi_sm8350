@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2002,2007-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #ifndef __KGSL_SHAREDMEM_H
 #define __KGSL_SHAREDMEM_H
@@ -21,6 +22,10 @@ extern bool kgsl_sharedmem_noretry_flag;
 #define KGSL_CACHE_OP_INV       0x01
 #define KGSL_CACHE_OP_FLUSH     0x02
 #define KGSL_CACHE_OP_CLEAN     0x03
+
+#define TEST_FLAG(_bit, _val) ((atomic_read(_val) & (_bit)) != 0)
+#define SET_FLAG(_bit, _val) atomic_or((int)(_bit), (_val))
+#define CLEAR_FLAG(_bit, _val) atomic_and(~(int)(_bit), (_val))
 
 void kgsl_sharedmem_free(struct kgsl_memdesc *memdesc);
 
@@ -73,6 +78,12 @@ void kgsl_get_memory_usage(char *str, size_t len, uint64_t memflags);
 void kgsl_free_secure_page(struct page *page);
 
 struct page *kgsl_alloc_secure_page(void);
+
+#if IS_ENABLED(CONFIG_QCOM_SECURE_BUFFER)
+int kgsl_lock_sgt(struct sg_table *sgt, u64 size);
+
+int kgsl_unlock_sgt(struct sg_table *sgt);
+#endif
 
 /**
  * kgsl_zero_page() - zero out a page
@@ -160,6 +171,21 @@ struct kgsl_memdesc *kgsl_allocate_global(struct kgsl_device *device,
  */
 struct kgsl_memdesc *kgsl_allocate_global_fixed(struct kgsl_device *device,
 		const char *resource, const char *name);
+/**
+ * kgsl_memdesc_init_fixed - Intializes a memory object from a fixed
+ * region defined in the device tree
+ * @device: A GPU device handle
+ * @pdev: Pointer to the platform device
+ * @resource: Name of the resource to get the size and address to allocate
+ * @memdesc: Memory descriptor for the object
+ *
+ * Intializes a memory object for a fixed I/O region defined in device tree.
+ *
+ * Return: 0 on success or negative on failure.
+ */
+int kgsl_memdesc_init_fixed(struct kgsl_device *device,
+	struct platform_device *pdev, const char *resource,
+	struct kgsl_memdesc *memdesc);
 
 /**
  * kgsl_free_globals - Free all global objects
@@ -185,7 +211,7 @@ void kgsl_page_sync_for_device(struct device *dev, struct page *page,
  *
  * Returns the alignment requested, as power of 2 exponent.
  */
-static inline int
+static inline u32
 kgsl_memdesc_get_align(const struct kgsl_memdesc *memdesc)
 {
 	return FIELD_GET(KGSL_MEMALIGN_MASK, memdesc->flags);
@@ -259,7 +285,7 @@ int kgsl_memdesc_sg_dma(struct kgsl_memdesc *memdesc,
  */
 static inline bool kgsl_memdesc_is_global(const struct kgsl_memdesc *memdesc)
 {
-	return memdesc && (memdesc->priv & KGSL_MEMDESC_GLOBAL);
+	return memdesc && (TEST_FLAG(KGSL_MEMDESC_GLOBAL, &memdesc->priv));
 }
 
 /*
@@ -270,7 +296,7 @@ static inline bool kgsl_memdesc_is_global(const struct kgsl_memdesc *memdesc)
  */
 static inline bool kgsl_memdesc_is_secured(const struct kgsl_memdesc *memdesc)
 {
-	return memdesc && (memdesc->priv & KGSL_MEMDESC_SECURE);
+	return memdesc && (TEST_FLAG(KGSL_MEMDESC_SECURE, &memdesc->priv));
 }
 
 /*
@@ -281,7 +307,7 @@ static inline bool kgsl_memdesc_is_secured(const struct kgsl_memdesc *memdesc)
  */
 static inline bool kgsl_memdesc_is_reclaimed(const struct kgsl_memdesc *memdesc)
 {
-	return memdesc && (memdesc->priv & KGSL_MEMDESC_RECLAIMED);
+	return memdesc && (TEST_FLAG(KGSL_MEMDESC_RECLAIMED, &memdesc->priv));
 }
 
 /*
@@ -308,7 +334,7 @@ kgsl_memdesc_use_cpu_map(const struct kgsl_memdesc *memdesc)
 static inline uint64_t
 kgsl_memdesc_footprint(const struct kgsl_memdesc *memdesc)
 {
-	if (!(memdesc->priv & KGSL_MEMDESC_GUARD_PAGE))
+	if (!(TEST_FLAG(KGSL_MEMDESC_GUARD_PAGE, &memdesc->priv)))
 		return memdesc->size;
 
 	return PAGE_ALIGN(memdesc->size + PAGE_SIZE);
@@ -386,6 +412,7 @@ struct kgsl_sharedmem_bind_op {
 	void (*callback)(struct kgsl_sharedmem_bind_op *op);
 	void *data;
 	struct work_struct work;
+	struct completion comp;
 	struct kref ref;
 };
 

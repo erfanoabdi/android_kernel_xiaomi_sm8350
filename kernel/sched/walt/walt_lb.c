@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <trace/hooks/sched.h>
@@ -32,17 +33,18 @@ static void walt_attach_task(struct task_struct *p, struct rq *rq)
 	check_preempt_curr(rq, p, 0);
 }
 
-static int walt_lb_active_migration(void *data)
+static int stop_walt_lb_active_migration(void *data)
 {
 	struct rq *busiest_rq = data;
 	int busiest_cpu = cpu_of(busiest_rq);
 	int target_cpu = busiest_rq->push_cpu;
 	struct rq *target_rq = cpu_rq(target_cpu);
 	struct walt_rq *wrq = (struct walt_rq *) busiest_rq->android_vendor_data1;
-	struct task_struct *push_task = wrq->push_task;
+	struct task_struct *push_task;
 	int push_task_detached = 0;
 
 	raw_spin_lock_irq(&busiest_rq->lock);
+	push_task = wrq->push_task;
 
 	/* sanity checks before initiating the pull */
 	if (!cpu_active(busiest_cpu) || !cpu_active(target_cpu) || !push_task)
@@ -101,11 +103,20 @@ static void walt_lb_rotate_work_func(struct work_struct *work)
 {
 	struct walt_lb_rotate_work *wr = container_of(work,
 					struct walt_lb_rotate_work, w);
+	struct rq *src_rq = cpu_rq(wr->src_cpu), *dst_rq = cpu_rq(wr->dst_cpu);
+	unsigned long flags;
 
 	migrate_swap(wr->src_task, wr->dst_task, wr->dst_cpu, wr->src_cpu);
 
 	put_task_struct(wr->src_task);
 	put_task_struct(wr->dst_task);
+
+	local_irq_save(flags);
+	double_rq_lock(src_rq, dst_rq);
+	dst_rq->active_balance = 0;
+	src_rq->active_balance = 0;
+	double_rq_unlock(src_rq, dst_rq);
+	local_irq_restore(flags);
 
 	clear_reserved(wr->src_cpu);
 	clear_reserved(wr->dst_cpu);
@@ -141,7 +152,7 @@ static void walt_lb_check_for_rotation(struct rq *src_rq)
 		struct rq *rq = cpu_rq(i);
 
 		if (!is_min_capacity_cpu(i))
-			break;
+			continue;
 
 		if (is_reserved(i))
 			continue;
@@ -193,7 +204,10 @@ static void walt_lb_check_for_rotation(struct rq *src_rq)
 	dst_rq = cpu_rq(dst_cpu);
 
 	double_rq_lock(src_rq, dst_rq);
-	if (walt_fair_task(dst_rq->curr)) {
+	if (walt_fair_task(dst_rq->curr) &&
+		!src_rq->active_balance && !dst_rq->active_balance &&
+		cpumask_test_cpu(dst_cpu, src_rq->curr->cpus_ptr) &&
+		cpumask_test_cpu(src_cpu, dst_rq->curr->cpus_ptr)) {
 		get_task_struct(src_rq->curr);
 		get_task_struct(dst_rq->curr);
 
@@ -206,6 +220,9 @@ static void walt_lb_check_for_rotation(struct rq *src_rq)
 
 		wr->src_cpu = src_cpu;
 		wr->dst_cpu = dst_cpu;
+
+		dst_rq->active_balance = 1;
+		src_rq->active_balance = 1;
 	}
 	double_rq_unlock(src_rq, dst_rq);
 
@@ -214,10 +231,15 @@ static void walt_lb_check_for_rotation(struct rq *src_rq)
 }
 
 static inline bool _walt_can_migrate_task(struct task_struct *p, int dst_cpu,
-					  bool to_lower)
+					  bool to_lower, bool force)
 {
 	struct walt_rq *wrq = (struct walt_rq *) task_rq(p)->android_vendor_data1;
 	struct walt_task_struct *wts = (struct walt_task_struct *) p->android_vendor_data1;
+
+	/* Don't detach task if it is under active migration */
+	if (wrq->push_task == p)
+		return false;
+
 
 	if (to_lower) {
 		if (wts->iowaited)
@@ -227,11 +249,11 @@ static inline bool _walt_can_migrate_task(struct task_struct *p, int dst_cpu,
 			return false;
 		if (walt_pipeline_low_latency_task(p))
 			return false;
+		if (!force && walt_get_rtg_status(p))
+			return false;
+		if (!force && !task_fits_max(p, dst_cpu))
+			return false;
 	}
-
-	/* Don't detach task if it is under active migration */
-	if (wrq->push_task == p)
-		return false;
 
 	return true;
 }
@@ -268,49 +290,81 @@ static int walt_lb_pull_tasks(int dst_cpu, int src_cpu)
 	to_lower = capacity_orig_of(dst_cpu) < capacity_orig_of(src_cpu);
 
 	raw_spin_lock_irqsave(&src_rq->lock, flags);
+
 	list_for_each_entry_reverse(p, &src_rq->cfs_tasks, se.group_node) {
 
 		if (!cpumask_test_cpu(dst_cpu, p->cpus_ptr))
 			continue;
 
-		if (!_walt_can_migrate_task(p, dst_cpu, to_lower))
+		if (task_running(src_rq, p))
+			continue;
+
+		if (!_walt_can_migrate_task(p, dst_cpu, to_lower, false))
+			continue;
+
+		walt_detach_task(p, src_rq, dst_rq);
+		pulled_task = p;
+		goto unlock;
+	}
+
+	list_for_each_entry_reverse(p, &src_rq->cfs_tasks, se.group_node) {
+
+		if (!cpumask_test_cpu(dst_cpu, p->cpus_ptr))
+			continue;
+
+		if (task_running(src_rq, p))
+			continue;
+
+		if (!_walt_can_migrate_task(p, dst_cpu, to_lower, true))
+			continue;
+
+		walt_detach_task(p, src_rq, dst_rq);
+		pulled_task = p;
+		goto unlock;
+	}
+
+	list_for_each_entry_reverse(p, &src_rq->cfs_tasks, se.group_node) {
+
+		if (!cpumask_test_cpu(dst_cpu, p->cpus_ptr))
 			continue;
 
 		if (task_running(src_rq, p)) {
-
 			if (need_active_lb(p, dst_cpu, src_cpu)) {
+				bool success;
 				active_balance = true;
-				break;
+				src_rq->active_balance = 1;
+				src_rq->push_cpu = dst_cpu;
+				get_task_struct(p);
+				wrq->push_task = p;
+				mark_reserved(dst_cpu);
+
+				/* lock must be dropped before waking the stopper */
+				raw_spin_unlock_irqrestore(&src_rq->lock, flags);
+
+				/*
+				 * Using our custom active load balance callback so that
+				 * the push_task is really pulled onto this CPU.
+				 */
+				wts = (struct walt_task_struct *) p->android_vendor_data1;
+				trace_walt_active_load_balance(p, src_cpu, dst_cpu, wts);
+				success = stop_one_cpu_nowait(src_cpu,
+						stop_walt_lb_active_migration,
+						src_rq, &src_rq->active_balance_work);
+				if (!success)
+					clear_reserved(dst_cpu);
+
+				return 0; /* we did not pull any task here */
 			}
 			continue;
 		}
 
 		walt_detach_task(p, src_rq, dst_rq);
 		pulled_task = p;
-		break;
+		goto unlock;
 	}
-
-	if (active_balance) {
-		src_rq->active_balance = 1;
-		src_rq->push_cpu = dst_cpu;
-		get_task_struct(p);
-		wrq->push_task = p;
-		mark_reserved(dst_cpu);
-	}
+unlock:
 	/* lock must be dropped before waking the stopper */
 	raw_spin_unlock_irqrestore(&src_rq->lock, flags);
-
-	/*
-	 * Using our custom active load balance callback so that
-	 * the push_task is really pulled onto this CPU.
-	 */
-	if (active_balance) {
-		wts = (struct walt_task_struct *) p->android_vendor_data1;
-		trace_walt_active_load_balance(p, src_cpu, dst_cpu, wts);
-		stop_one_cpu_nowait(src_cpu, walt_lb_active_migration,
-				    src_rq, &src_rq->active_balance_work);
-		return 0; /* we did not pull any task here */
-	}
 
 	if (!pulled_task)
 		return 0;
@@ -322,7 +376,47 @@ static int walt_lb_pull_tasks(int dst_cpu, int src_cpu)
 	return 1; /* we pulled 1 task */
 }
 
-static int walt_lb_find_busiest_similar_cap_cpu(int dst_cpu, const cpumask_t *src_mask)
+#define SMALL_TASK_THRESHOLD	102
+/*
+ * find_first_idle_if_others_are_busy
+ *
+ * Get an idle cpu in the src_mask, iif the other cpus are busy
+ * with larger tasks or more than one task.
+ *
+ * Returns -1 if there are no idle cpus in the mask, or if there
+ * is a CPU that is about to be come newly idle. Returns <cpu>
+ * if there is an idle cpu in a cluster that's not about to do
+ * newly idle load balancing.
+ */
+static int find_first_idle_if_others_are_busy(const cpumask_t *src_mask)
+{
+	int i, first_idle = -1;
+
+	for_each_cpu(i, src_mask) {
+		if (available_idle_cpu(i))
+			first_idle = i;
+
+		if (cpu_util(i) < SMALL_TASK_THRESHOLD && cpu_rq(i)->nr_running == 1) {
+			/*
+			 * there was one CPU in the mask that was almost idle, but not
+			 * quite. when it becomes idle, it will do newidle load-balance,
+			 * and start off with it's own cluster. So no reason to kick
+			 * anything in this cluster. i.e. don't perform a wasted kick.
+			 */
+			first_idle = -1;
+
+			/* return -1, a cpu in this cluster is about to do
+			 * newly idle load balancing
+			 */
+			break;
+		}
+	}
+
+	return first_idle;
+}
+
+static int walt_lb_find_busiest_similar_cap_cpu(int dst_cpu, const cpumask_t *src_mask,
+		int *has_misfit, bool is_newidle)
 {
 	int i;
 	int busiest_cpu = -1;
@@ -333,7 +427,8 @@ static int walt_lb_find_busiest_similar_cap_cpu(int dst_cpu, const cpumask_t *sr
 		wrq = (struct walt_rq *) cpu_rq(i)->android_vendor_data1;
 		trace_walt_lb_cpu_util(i, wrq);
 
-		if (cpu_rq(i)->nr_running < 2 || !cpu_rq(i)->cfs.h_nr_running)
+		if ((dst_cpu == i) || (cpu_rq(i)->nr_running < 2)
+			|| !cpu_rq(i)->cfs.h_nr_running)
 			continue;
 
 		util = walt_lb_cpu_util(i);
@@ -347,8 +442,8 @@ static int walt_lb_find_busiest_similar_cap_cpu(int dst_cpu, const cpumask_t *sr
 	return busiest_cpu;
 }
 
-#define SMALL_TASK_THRESHOLD	102
-static int walt_lb_find_busiest_higher_cap_cpu(int dst_cpu, const cpumask_t *src_mask)
+static int walt_lb_find_busiest_from_higher_cap_cpu(int dst_cpu, const cpumask_t *src_mask,
+		int *has_misfit, bool is_newidle)
 {
 	int i;
 	int busiest_cpu = -1;
@@ -407,7 +502,8 @@ static int walt_lb_find_busiest_higher_cap_cpu(int dst_cpu, const cpumask_t *src
 	return busiest_cpu;
 }
 
-static int walt_lb_find_busiest_lower_cap_cpu(int dst_cpu, const cpumask_t *src_mask)
+static int walt_lb_find_busiest_from_lower_cap_cpu(int dst_cpu, const cpumask_t *src_mask,
+		int *has_misfit, bool is_newidle)
 {
 	int i;
 	int busiest_cpu = -1;
@@ -416,6 +512,7 @@ static int walt_lb_find_busiest_lower_cap_cpu(int dst_cpu, const cpumask_t *src_
 	int total_cpus = 0;
 	int busy_nr_big_tasks = 0;
 	struct walt_rq *wrq;
+	bool treat_dst_idle = is_newidle || available_idle_cpu(dst_cpu);
 
 	/*
 	 * A higher capacity CPU is looking at a lower capacity
@@ -447,7 +544,7 @@ static int walt_lb_find_busiest_lower_cap_cpu(int dst_cpu, const cpumask_t *src_
 
 		/* active migration is allowed only to idle cpu */
 		if (cpu_rq(i)->cfs.h_nr_running < 2 &&
-			(!wrq->walt_stats.nr_big_tasks || !available_idle_cpu(dst_cpu)))
+			(!wrq->walt_stats.nr_big_tasks || !treat_dst_idle))
 			continue;
 
 		if (!walt_rotation_enabled && !cpu_overutilized(i) &&
@@ -468,23 +565,27 @@ static int walt_lb_find_busiest_lower_cap_cpu(int dst_cpu, const cpumask_t *src_
 			busiest_cpu = -1;
 	}
 
+	if (busy_nr_big_tasks && busiest_cpu != -1)
+		*has_misfit = true;
+
 	return busiest_cpu;
 }
 
-static int walt_lb_find_busiest_cpu(int dst_cpu, const cpumask_t *src_mask)
+static int walt_lb_find_busiest_cpu(int dst_cpu, const cpumask_t *src_mask, int *has_misfit,
+				    bool is_newidle)
 {
 	int fsrc_cpu = cpumask_first(src_mask);
 	int busiest_cpu;
 
 	if (capacity_orig_of(dst_cpu) == capacity_orig_of(fsrc_cpu))
 		busiest_cpu = walt_lb_find_busiest_similar_cap_cpu(dst_cpu,
-								src_mask);
+							src_mask, has_misfit, is_newidle);
 	else if (capacity_orig_of(dst_cpu) > capacity_orig_of(fsrc_cpu))
-		busiest_cpu = walt_lb_find_busiest_lower_cap_cpu(dst_cpu,
-								src_mask);
+		busiest_cpu = walt_lb_find_busiest_from_lower_cap_cpu(dst_cpu,
+							src_mask, has_misfit, is_newidle);
 	else
-		busiest_cpu = walt_lb_find_busiest_higher_cap_cpu(dst_cpu,
-								src_mask);
+		busiest_cpu = walt_lb_find_busiest_from_higher_cap_cpu(dst_cpu,
+							src_mask, has_misfit, is_newidle);
 
 	return busiest_cpu;
 }
@@ -497,6 +598,11 @@ void walt_lb_tick(struct rq *rq)
 	unsigned long flags;
 	struct walt_rq *wrq = (struct walt_rq *) rq->android_vendor_data1;
 	struct walt_task_struct *wts = (struct walt_task_struct *) p->android_vendor_data1;
+
+	raw_spin_lock(&rq->lock);
+	if (available_idle_cpu(prev_cpu) && is_reserved(prev_cpu) && !rq->active_balance)
+		clear_reserved(prev_cpu);
+	raw_spin_unlock(&rq->lock);
 
 	if (!walt_fair_task(p))
 		return;
@@ -541,7 +647,7 @@ void walt_lb_tick(struct rq *rq)
 
 	trace_walt_active_load_balance(p, prev_cpu, new_cpu, wts);
 	ret = stop_one_cpu_nowait(prev_cpu,
-			walt_lb_active_migration, rq,
+			stop_walt_lb_active_migration, rq,
 			&rq->active_balance_work);
 	if (!ret)
 		clear_reserved(new_cpu);
@@ -629,6 +735,29 @@ static bool should_help_min_cap(int this_cpu)
 	return false;
 }
 
+static void kick_first_idle(int first_idle)
+{
+	unsigned int flags = NOHZ_KICK_MASK;
+
+	if (first_idle == -1)
+		return;
+
+	/*
+	 * Access to rq::nohz_csd is serialized by NOHZ_KICK_MASK; he who sets
+	 * the first flag owns it; cleared by nohz_csd_func().
+	 */
+	flags = atomic_fetch_or(flags, nohz_flags(first_idle));
+	if (flags & NOHZ_KICK_MASK)
+		return;
+
+	/*
+	 * This way we generate an IPI on the target CPU which
+	 * is idle. And the softirq performing nohz idle load balance
+	 * will be run before returning from the IPI.
+	 */
+	smp_call_function_single_async(first_idle, &cpu_rq(first_idle)->nohz_csd);
+}
+
 /* similar to sysctl_sched_migration_cost */
 #define NEWIDLE_BALANCE_THRESHOLD	500000
 static void walt_newidle_balance(void *unused, struct rq *this_rq,
@@ -638,10 +767,11 @@ static void walt_newidle_balance(void *unused, struct rq *this_rq,
 	int this_cpu = this_rq->cpu;
 	struct walt_rq *wrq = (struct walt_rq *) this_rq->android_vendor_data1;
 	int order_index;
-	int cluster = 0;
 	int busy_cpu = -1;
 	bool enough_idle = (this_rq->avg_idle > NEWIDLE_BALANCE_THRESHOLD);
-	bool help_min_cap = false;
+	bool help_min_cap = false, find_next_cluster = false;
+	int first_idle;
+	int has_misfit = 0;
 
 	if (unlikely(walt_disabled))
 		return;
@@ -673,9 +803,13 @@ static void walt_newidle_balance(void *unused, struct rq *this_rq,
 	 * check if any tasks are queued on this and bail out
 	 * early.
 	 */
+
+	//TODO: if we are  in newidle we can skip all these ?
 	if (walt_balance_rt(this_rq) || this_rq->nr_running)
 		goto rt_pulled;
 
+
+	//TODO: ! here we are checking not overload and exiting ?
 	if (!READ_ONCE(this_rq->rd->overload))
 		goto repin;
 
@@ -691,27 +825,99 @@ static void walt_newidle_balance(void *unused, struct rq *this_rq,
 	 * can be queued remotely, so keep a check on nr_running
 	 * and bail out.
 	 */
-	do {
-		busy_cpu = walt_lb_find_busiest_cpu(this_cpu,
-				&cpu_array[order_index][cluster]);
+	if (num_sched_clusters <= 2) {
+		busy_cpu = walt_lb_find_busiest_cpu(this_cpu, &cpu_array[order_index][0],
+				&has_misfit, true);
+		if (busy_cpu != -1)
+			goto found_busy_cpu;
 
-		if (sysctl_sched_skip_sp_newly_idle_lb) {
-			if (busy_cpu == -1 &&
-				((order_index == 0 && cluster > 0) ||
-				(order_index == 2 && cluster > 0)))
-				break;
+		if (num_sched_clusters == 2) {
+			has_misfit = false;
+			find_next_cluster = (order_index == 0) ? enough_idle : 1;
+			if (find_next_cluster) {
+				busy_cpu = walt_lb_find_busiest_cpu(this_cpu,
+					&cpu_array[order_index][1], &has_misfit, true);
+				if (busy_cpu != -1 && (enough_idle || has_misfit))
+					goto found_busy_cpu;
+			}
 		}
 
-		/* we got the busy/src cpu here. */
-		if (busy_cpu != -1 || this_rq->nr_running > 0)
-			break;
+		goto unlock;
+	}
 
-		if (!enough_idle && !help_min_cap)
-			break;
-	} while (++cluster < num_sched_clusters);
+	if (order_index == 0) {
+		busy_cpu = walt_lb_find_busiest_cpu(this_cpu, &cpu_array[order_index][0],
+				&has_misfit, true);
+		if (busy_cpu != -1)
+			goto found_busy_cpu;
 
+		if (enough_idle) {
+			busy_cpu = walt_lb_find_busiest_cpu(this_cpu, &cpu_array[order_index][1],
+					&has_misfit, true);
+			if (busy_cpu != -1)
+				goto found_busy_cpu;
+		}
+
+		/*
+		 * help the farthest cluster by kicking an idle cpu in the next
+		 * cluster. In case no idle is found, pull it in.
+		 */
+		busy_cpu = walt_lb_find_busiest_cpu(this_cpu, &cpu_array[order_index][2],
+				&has_misfit, true);
+		if (busy_cpu != -1) {
+			first_idle =
+				find_first_idle_if_others_are_busy(&cpu_array[order_index][1]);
+			if (first_idle != -1)
+				kick_first_idle(first_idle);
+			else
+				goto found_busy_cpu;
+		}
+	} else if (order_index == 2) {
+		busy_cpu = walt_lb_find_busiest_cpu(this_cpu, &cpu_array[order_index][0],
+				&has_misfit, true);
+		if (busy_cpu != -1)
+			goto found_busy_cpu;
+
+		/* help gold only if prime has had enough idle or gold has a misfit */
+		has_misfit = false;
+		busy_cpu = walt_lb_find_busiest_cpu(this_cpu, &cpu_array[order_index][1],
+				&has_misfit, true);
+		if (busy_cpu != -1 && (enough_idle || has_misfit))
+			goto found_busy_cpu;
+
+		/* help the farthest cluster indirectly if it needs help */
+		busy_cpu = walt_lb_find_busiest_cpu(this_cpu, &cpu_array[order_index][2],
+				&has_misfit, true);
+		if (busy_cpu != -1) {
+			first_idle =
+				find_first_idle_if_others_are_busy(&cpu_array[order_index][1]);
+			kick_first_idle(first_idle);
+		}
+	} else {
+		busy_cpu =
+			walt_lb_find_busiest_cpu(this_cpu, &cpu_array[order_index][0],
+				&has_misfit, true);
+		if (busy_cpu != -1)
+			goto found_busy_cpu;
+
+		if (enough_idle) {
+			busy_cpu = walt_lb_find_busiest_cpu(this_cpu, &cpu_array[order_index][1],
+					&has_misfit, true);
+			if (busy_cpu != -1)
+				goto found_busy_cpu;
+		}
+
+		has_misfit = false;
+		busy_cpu = walt_lb_find_busiest_cpu(this_cpu, &cpu_array[order_index][2],
+				&has_misfit, true);
+		if (busy_cpu != -1 && (enough_idle || has_misfit))
+			goto found_busy_cpu;
+	}
+	goto unlock;
+
+found_busy_cpu:
 	/* sanity checks before attempting the pull */
-	if (busy_cpu == -1 || this_rq->nr_running > 0 || (busy_cpu == this_cpu))
+	if (this_rq->nr_running > 0 || (busy_cpu == this_cpu))
 		goto unlock;
 
 	*pulled_task = walt_lb_pull_tasks(this_cpu, busy_cpu);
@@ -745,6 +951,7 @@ static void walt_find_busiest_queue(void *unused, int dst_cpu,
 	int fsrc_cpu = group_first_cpu(group);
 	int busiest_cpu = -1;
 	struct cpumask src_mask;
+	int has_misfit;
 
 	if (unlikely(walt_disabled))
 		return;
@@ -771,7 +978,7 @@ static void walt_find_busiest_queue(void *unused, int dst_cpu,
 	 * remain same.
 	 */
 	cpumask_and(&src_mask, sched_group_span(group), env_cpus);
-	busiest_cpu = walt_lb_find_busiest_cpu(dst_cpu, &src_mask);
+	busiest_cpu = walt_lb_find_busiest_cpu(dst_cpu, &src_mask, &has_misfit, false);
 done:
 	if (busiest_cpu != -1)
 		*busiest = cpu_rq(busiest_cpu);
@@ -836,7 +1043,7 @@ static void walt_can_migrate_task(void *unused, struct task_struct *p,
 		return;
 	to_lower = capacity_orig_of(dst_cpu) < capacity_orig_of(task_cpu(p));
 
-	if (_walt_can_migrate_task(p, dst_cpu, to_lower))
+	if (_walt_can_migrate_task(p, dst_cpu, to_lower, true))
 		return;
 
 	*can_migrate = 0;

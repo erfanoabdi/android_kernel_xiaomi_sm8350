@@ -275,8 +275,12 @@ static void fast_smmu_unmap_page(struct device *dev, dma_addr_t iova,
 	}
 
 	spin_lock_irqsave(&mapping->lock, flags);
-	av8l_fast_unmap_public(mapping->pgtbl_ops, iova, len);
+
+	if (unlikely(!av8l_fast_unmap_public(mapping->pgtbl_ops, iova, len)))
+		goto fail;
+
 	__fast_smmu_free_iova(mapping, iova, len);
+fail:
 	spin_unlock_irqrestore(&mapping->lock, flags);
 }
 
@@ -407,7 +411,8 @@ static void fast_smmu_unmap_sg(struct device *dev,
 	len = ALIGN(sg_dma_address(sg) + sg_dma_len(sg) - (start - offset),
 		    FAST_PAGE_SIZE);
 
-	av8l_fast_unmap_public(mapping->pgtbl_ops, start, len);
+	if (unlikely(!av8l_fast_unmap_public(mapping->pgtbl_ops, start, len)))
+		return;
 
 	spin_lock_irqsave(&mapping->lock, flags);
 	__fast_smmu_free_iova(mapping, start, len);
@@ -674,7 +679,10 @@ static void fast_smmu_free(struct device *dev, size_t size,
 	size = ALIGN(size, FAST_PAGE_SIZE);
 
 	spin_lock_irqsave(&mapping->lock, flags);
-	av8l_fast_unmap_public(mapping->pgtbl_ops, dma_handle, size);
+
+	if (unlikely(!av8l_fast_unmap_public(mapping->pgtbl_ops, dma_handle, size)))
+		goto fail;
+
 	__fast_smmu_free_iova(mapping, dma_handle, size);
 	spin_unlock_irqrestore(&mapping->lock, flags);
 
@@ -695,6 +703,11 @@ static void fast_smmu_free(struct device *dev, size_t size,
 
 	if (page)
 		qcom_dma_free_contiguous(dev, page, size);
+
+	return;
+
+fail:
+	spin_unlock_irqrestore(&mapping->lock, flags);
 }
 
 static int fast_smmu_mmap_attrs(struct device *dev, struct vm_area_struct *vma,
@@ -856,6 +869,7 @@ static struct dma_fast_smmu_mapping *__fast_smmu_create_mapping_sized(
 		goto err3;
 
 	spin_lock_init(&fast->lock);
+	mutex_init(&fast->msi_cookie_init_lock);
 
 	fast->iovad = kzalloc(sizeof(*fast->iovad), GFP_KERNEL);
 	if (!fast->iovad)
@@ -927,6 +941,7 @@ static void fast_smmu_reserve_msi_iova(struct device *dev, struct dma_fast_smmu_
 	int ret;
 	unsigned long flags;
 
+	mutex_lock(&fast->msi_cookie_init_lock);
 	spin_lock_irqsave(&fast->lock, flags);
 
 	/* MSI cookie has already been setup. */
@@ -944,8 +959,10 @@ static void fast_smmu_reserve_msi_iova(struct device *dev, struct dma_fast_smmu_
 	}
 	dev_dbg(dev, "iova allocator reserved 0x%lx-0x%lx for MSI\n", msi_iova_base,
 		msi_iova_base + msi_size);
+	spin_unlock_irqrestore(&fast->lock, flags);
 
 	ret = iommu_get_msi_cookie(fast->domain, msi_iova_base);
+	spin_lock_irqsave(&fast->lock, flags);
 	if (ret < 0) {
 		dev_err(dev, "failed to obtain MSI iova cookie rc: %d\n", ret);
 		__fast_smmu_free_iova(fast, msi_iova_base, msi_size);
@@ -953,6 +970,7 @@ static void fast_smmu_reserve_msi_iova(struct device *dev, struct dma_fast_smmu_
 
 out:
 	spin_unlock_irqrestore(&fast->lock, flags);
+	mutex_unlock(&fast->msi_cookie_init_lock);
 }
 
 static void fast_smmu_reserve_iommu_regions(struct device *dev,
@@ -1097,12 +1115,6 @@ EXPORT_SYMBOL(fast_smmu_setup_dma_ops);
 
 int __init dma_mapping_fast_init(void)
 {
-	return register_trace_android_vh_iommu_setup_dma_ops(
-			__fast_smmu_setup_dma_ops, NULL);
-}
-
-void dma_mapping_fast_exit(void)
-{
-	unregister_trace_android_vh_iommu_setup_dma_ops(
+	return register_trace_android_rvh_iommu_setup_dma_ops(
 			__fast_smmu_setup_dma_ops, NULL);
 }

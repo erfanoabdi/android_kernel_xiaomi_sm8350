@@ -24,12 +24,15 @@
 #include <linux/dma-buf.h>
 #include <linux/dma-heap.h>
 #include <linux/qcom_dma_heap.h>
+#include <linux/types.h>
 
 #include "qcom_dma_heap_secure_utils.h"
 #include "qcom_sg_ops.h"
 #include "qcom_carveout_heap.h"
 
 #define CARVEOUT_ALLOCATE_FAIL -1
+
+static LIST_HEAD(secure_carveout_heaps);
 
 
 /*
@@ -48,16 +51,20 @@ struct carveout_heap {
 	struct gen_pool *pool;
 	struct device *dev;
 	bool is_secure;
+	bool is_nomap;
 	phys_addr_t base;
 
 	void *pool_refcount_priv;
 	int (*pool_refcount_get)(void *priv);
 	void (*pool_refcount_put)(void *priv);
+	ssize_t size;
 };
 
 struct secure_carveout_heap {
 	u32 token;
 	struct carveout_heap carveout_heap;
+	struct list_head list;
+	atomic_long_t total_allocated;
 };
 
 static void sc_heap_free(struct qcom_sg_buffer *buffer);
@@ -184,6 +191,8 @@ static struct dma_buf *__carveout_heap_allocate(struct carveout_heap *carveout_h
 	buffer->heap = carveout_heap->heap;
 	buffer->len = len;
 	buffer->free = buffer_free;
+	if (carveout_heap->is_nomap)
+		buffer->uncached = true;
 
 	table = &buffer->sg_table;
 	ret = sg_alloc_table(table, 1, GFP_KERNEL);
@@ -198,7 +207,7 @@ static struct dma_buf *__carveout_heap_allocate(struct carveout_heap *carveout_h
 
 	sg_set_page(table->sgl, pfn_to_page(PFN_DOWN(paddr)), len, 0);
 
-	if (!carveout_heap->is_secure)
+	if (!carveout_heap->is_secure && !carveout_heap->is_nomap)
 		pages_sync_for_device(dev, sg_page(table->sgl),
 				      buffer->len, DMA_FROM_DEVICE);
 
@@ -245,10 +254,13 @@ static void carveout_heap_free(struct qcom_sg_buffer *buffer)
 
 	dev = carveout_heap->dev;
 
-	carveout_pages_zero(page, buffer->len, PAGE_KERNEL);
-
-	pages_sync_for_device(dev, page,
+	if (!carveout_heap->is_nomap) {
+		carveout_pages_zero(page, buffer->len, PAGE_KERNEL);
+		pages_sync_for_device(dev, page,
 			      buffer->len, DMA_BIDIRECTIONAL);
+	} else {
+		carveout_pages_zero(page, buffer->len, pgprot_writecombine(PAGE_KERNEL));
+	}
 
 	carveout_free(carveout_heap, paddr, buffer->len);
 	sg_free_table(table);
@@ -333,6 +345,7 @@ static int carveout_init_heap_memory(struct carveout_heap *co_heap,
 		return -ENOMEM;
 
 	co_heap->base = base;
+	co_heap->size = size;
 	gen_pool_add(co_heap->pool, co_heap->base, size, -1);
 
 	return 0;
@@ -408,7 +421,7 @@ int carveout_heap_remove_memory(char *heap_name,
 
 	base = page_to_phys(sg_page(sgt->sgl));
 	if (carveout_heap->base != base) {
-		ret = -EINVAL;
+		ret = 0;
 		goto unlock;
 	}
 
@@ -420,6 +433,7 @@ int carveout_heap_remove_memory(char *heap_name,
 
 	gen_pool_destroy(carveout_heap->pool);
 	carveout_heap->pool = NULL;
+	carveout_heap->base = 0;
 	carveout_heap->pool_refcount_priv = NULL;
 	carveout_heap->pool_refcount_get = NULL;
 	carveout_heap->pool_refcount_put = NULL;
@@ -464,11 +478,12 @@ int qcom_carveout_heap_create(struct platform_heap *heap_data)
 	if (!carveout_heap)
 		return -ENOMEM;
 
-	ret = __carveout_heap_init(heap_data, carveout_heap, true);
+	ret = __carveout_heap_init(heap_data, carveout_heap, !heap_data->is_nomap);
 	if (ret)
 		goto err;
 
 	carveout_heap->is_secure = false;
+	carveout_heap->is_nomap = heap_data->is_nomap;
 
 	exp_info.name = heap_data->name;
 	exp_info.ops = &carveout_heap_ops;
@@ -505,10 +520,16 @@ static struct dma_buf *sc_heap_allocate(struct dma_heap *heap,
 					unsigned long heap_flags)
 {
 	struct secure_carveout_heap *sc_heap;
+	struct dma_buf *dbuf;
 
 	sc_heap = dma_heap_get_drvdata(heap);
-	return  __carveout_heap_allocate(&sc_heap->carveout_heap, len,
+	dbuf = __carveout_heap_allocate(&sc_heap->carveout_heap, len,
 					 fd_flags, heap_flags, sc_heap_free);
+	if (IS_ERR(dbuf))
+		return dbuf;
+	atomic_long_add(len, &sc_heap->total_allocated);
+
+	return dbuf;
 }
 
 static void sc_heap_free(struct qcom_sg_buffer *buffer)
@@ -520,11 +541,48 @@ static void sc_heap_free(struct qcom_sg_buffer *buffer)
 
 	sc_heap = dma_heap_get_drvdata(buffer->heap);
 
-	if (qcom_is_buffer_hlos_accessible(sc_heap->token))
-		carveout_pages_zero(page, buffer->len, PAGE_KERNEL);
+	if (qcom_is_buffer_hlos_accessible(sc_heap->token)) {
+		if (!buffer->uncached)
+			carveout_pages_zero(page, buffer->len, PAGE_KERNEL);
+		else
+			carveout_pages_zero(page, buffer->len, pgprot_writecombine(PAGE_KERNEL));
+	}
 	carveout_free(&sc_heap->carveout_heap, paddr, buffer->len);
 	sg_free_table(table);
+	atomic_long_sub(buffer->len, &sc_heap->total_allocated);
 	kfree(buffer);
+}
+
+int qcom_secure_carveout_freeze(void)
+{
+	long sz;
+	struct secure_carveout_heap *sc_heap;
+
+	list_for_each_entry(sc_heap, &secure_carveout_heaps, list) {
+		sz = atomic_long_read(&sc_heap->total_allocated);
+		if (sz) {
+			pr_err("%s: %s allocations not freed. %lx bytes won't be saved. Aborting freeze\n",
+				 __func__,
+				dma_heap_get_name(sc_heap->carveout_heap.heap),
+				sz);
+			return -EBUSY;
+		}
+	}
+	return 0;
+}
+
+int qcom_secure_carveout_restore(void)
+{
+	struct secure_carveout_heap *sc_heap;
+	int ret;
+
+	list_for_each_entry(sc_heap, &secure_carveout_heaps, list) {
+		ret = hyp_assign_from_flags(sc_heap->carveout_heap.base,
+				sc_heap->carveout_heap.size,
+				sc_heap->token);
+		BUG_ON(ret);
+	}
+	return 0;
 }
 
 static struct dma_heap_ops sc_heap_ops = {
@@ -566,6 +624,7 @@ int qcom_secure_carveout_heap_create(struct platform_heap *heap_data)
 		goto destroy_heap;
 	}
 
+	list_add(&sc_heap->list, &secure_carveout_heaps);
 	return 0;
 
 destroy_heap:

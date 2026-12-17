@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2020-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2024, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #include <linux/completion.h>
@@ -24,6 +25,7 @@
 
 #include <soc/qcom/subsystem_notif.h>
 #include <soc/qcom/subsystem_restart.h>
+#include <soc/qcom/secure_buffer.h>
 
 #define MAX_LEN 256
 #define DEFAULT_UNISO_TIMEOUT_MS 12000
@@ -43,12 +45,19 @@ static struct kobj_type guestvm_kobj_type = {
 	.sysfs_ops = &kobj_sysfs_ops,
 };
 
+struct gh_sec_ext_region {
+	phys_addr_t ext_phys;
+	ssize_t ext_size;
+	u32 ext_label;
+	gh_memparcel_handle_t ext_mem_handle;
+};
+
 struct guestvm_loader_private {
 	struct notifier_block guestvm_nb;
 	struct completion vm_start;
 	struct kobject vm_loader_kobj;
 	struct device *dev;
-	ktime_t vm_isol_start;
+	ktime_t request_vm_start_time;
 	char vm_name[MAX_LEN];
 	bool vm_loaded;
 	bool iso_needed;
@@ -57,35 +66,36 @@ struct guestvm_loader_private {
 	u8 vm_status;
 	u8 os_status;
 	u16 app_status;
+	struct timer_list guestvm_cpu_isolate_timer;
+	struct completion isolation_done;
+	struct work_struct unisolation_work;
+	cpumask_t guestvm_isolated_cpus;
+	cpumask_t guestvm_reserve_cpus;
+	u32 guestvm_unisolate_timeout;
+	struct gh_sec_ext_region ext_region;
+	bool ext_region_supported;
 };
 
-static struct timer_list guestvm_cpu_isolate_timer;
-static struct completion isolation_done;
-static struct work_struct unisolation_work;
-static cpumask_t guestvm_isolated_cpus;
-static cpumask_t guestvm_reserve_cpus;
-static u32 guestvm_unisolate_timeout;
-
-static void guestvm_isolate_cpu(void)
+static void guestvm_isolate_cpu(struct guestvm_loader_private *priv)
 {
 	int cpu, ret;
 
-	for_each_cpu_and(cpu, &guestvm_reserve_cpus, cpu_online_mask) {
+	for_each_cpu_and(cpu, &priv->guestvm_reserve_cpus, cpu_online_mask) {
 		ret = remove_cpu(cpu);
 		if (ret) {
 			pr_err("fail to offline CPU%d. ret=%d\n", cpu, ret);
 			continue;
 		}
 		pr_info("%s: offlined cpu : %d\n", __func__, cpu);
-		cpumask_set_cpu(cpu, &guestvm_isolated_cpus);
+		cpumask_set_cpu(cpu, &priv->guestvm_isolated_cpus);
 	}
 }
 
-static void guestvm_unisolate_cpu(void)
+static void guestvm_unisolate_cpu(struct guestvm_loader_private *priv)
 {
 	int i, ret;
 
-	for_each_cpu(i, &guestvm_isolated_cpus) {
+	for_each_cpu(i, &priv->guestvm_isolated_cpus) {
 		ret = add_cpu(i);
 		if (ret) {
 			pr_err("fail to online CPU%d. ret=%d\n", i, ret);
@@ -93,24 +103,33 @@ static void guestvm_unisolate_cpu(void)
 		}
 		pr_info("%s: onlined cpu : %d\n", __func__, i);
 
-		cpumask_clear_cpu(i, &guestvm_isolated_cpus);
+		cpumask_clear_cpu(i, &priv->guestvm_isolated_cpus);
 	}
 
-	del_timer(&guestvm_cpu_isolate_timer);
+	del_timer(&priv->guestvm_cpu_isolate_timer);
 }
 
 static void guestvm_unisolate_work(struct work_struct *work)
 {
-	if (wait_for_completion_interruptible(&isolation_done))
+	struct guestvm_loader_private *priv;
+
+	priv = container_of(work, struct guestvm_loader_private, unisolation_work);
+
+	if (wait_for_completion_interruptible(&priv->isolation_done))
 		pr_err("%s: CPU unisolation is interrupted\n", __func__);
 
-	guestvm_unisolate_cpu();
+	guestvm_unisolate_cpu(priv);
 }
 
 static void guestvm_timer_callback(struct timer_list *t)
 {
+	struct guestvm_loader_private *priv;
+
+	priv = container_of(t, struct guestvm_loader_private,
+			    guestvm_cpu_isolate_timer);
+
 	pr_err("%s: expired: VM app status not set\n", __func__);
-	complete(&isolation_done);
+	complete(&priv->isolation_done);
 }
 
 static inline enum gh_vm_names get_gh_vm_name(const char *str)
@@ -122,6 +141,100 @@ static inline enum gh_vm_names get_gh_vm_name(const char *str)
 			return conversion[vmid].val;
 	}
 	return GH_VM_MAX;
+}
+
+static int vm_provide_ext_region(struct guestvm_loader_private *priv)
+{
+	gh_vmid_t self_vmid;
+	u32 src_vmlist[1];
+	int src_perms[1] = { PERM_READ | PERM_WRITE | PERM_EXEC };
+	int dst_vmlist[1] = { priv->vmid };
+	int dst_perms[1] = { PERM_READ };
+	struct gh_acl_desc *acl;
+	struct gh_sgl_desc *sgl;
+	int ret;
+
+	ret = gh_rm_get_vmid(GH_PRIMARY_VM, &self_vmid);
+	if (ret)
+		return ret;
+	src_vmlist[0] = self_vmid;
+
+	acl = kzalloc(offsetof(struct gh_acl_desc, acl_entries[1]), GFP_KERNEL);
+	if (!acl) {
+		ret = -ENOMEM;
+		return ret;
+	}
+	sgl = kzalloc(offsetof(struct gh_sgl_desc, sgl_entries[1]), GFP_KERNEL);
+	if (!sgl) {
+		ret = -ENOMEM;
+		goto err_sgl;
+	}
+	ret = hyp_assign_phys(priv->ext_region.ext_phys,
+			      priv->ext_region.ext_size, src_vmlist, 1,
+			      dst_vmlist, dst_perms, 1);
+
+	if (ret) {
+		dev_err(priv->dev,
+			"%s: hyp_assign_phys failed for addr=%llx size=%lld err=%d\n",
+			priv->ext_region.ext_phys, priv->ext_region.ext_size,
+			ret);
+		goto err_hyp_assign;
+	}
+
+	acl->n_acl_entries = 1;
+	acl->acl_entries[0].vmid = (u16)priv->vmid;
+	acl->acl_entries[0].perms = GH_RM_ACL_R;
+
+	sgl->n_sgl_entries = 1;
+	sgl->sgl_entries[0].ipa_base = priv->ext_region.ext_phys;
+	sgl->sgl_entries[0].size = priv->ext_region.ext_size;
+
+	ret = gh_rm_mem_lend(GH_RM_MEM_TYPE_NORMAL, 0,
+			     priv->ext_region.ext_label, acl, sgl, NULL,
+			     &priv->ext_region.ext_mem_handle);
+	if (ret) {
+		dev_err(priv->dev, "%s: Sharing memory failed %d\n", ret);
+		/* Attempt to assign resource back to HLOS */
+		hyp_assign_phys(priv->ext_region.ext_phys,
+				priv->ext_region.ext_size, dst_vmlist, 1,
+				src_vmlist, src_perms, 1);
+	}
+
+err_hyp_assign:
+	kfree(sgl);
+err_sgl:
+	kfree(acl);
+
+	return ret;
+}
+
+static void vm_reclaim_ext_region(struct guestvm_loader_private *priv)
+{
+	gh_vmid_t self_vmid;
+
+	int dst_perms[1] = { PERM_READ | PERM_WRITE | PERM_EXEC };
+	int src_vmlist[1];
+	u32 dst_vmlist[1];
+	int ret;
+
+	ret = gh_rm_get_vmid(GH_PRIMARY_VM, &self_vmid);
+	if (ret) {
+		dev_err(priv->dev, "Failed to get VMID\n");
+		return;
+	}
+
+	src_vmlist[0] = priv->vmid;
+	dst_vmlist[0] = self_vmid;
+
+	ret = gh_rm_mem_reclaim(priv->ext_region.ext_mem_handle, 0);
+	if (ret)
+		dev_err(priv->dev, "ext_region reclaim failed\n");
+
+	ret = hyp_assign_phys(priv->ext_region.ext_phys,
+			      priv->ext_region.ext_size, src_vmlist, 1,
+			      dst_vmlist, dst_perms, 1);
+	if (ret)
+		dev_err(priv->dev, "ext_region assign failed\n");
 }
 
 static int guestvm_loader_nb_handler(struct notifier_block *this,
@@ -163,15 +276,24 @@ static int guestvm_loader_nb_handler(struct notifier_block *this,
 			complete_all(&priv->vm_start);
 			return NOTIFY_DONE;
 		}
-		ret = gh_rm_get_vm_id_info(get_gh_vm_name(priv->vm_name),
-							priv->vmid);
+		ret = gh_rm_get_vm_id_info(priv->vmid);
 		if (ret < 0)
 			dev_err(priv->dev, "Couldn't obtain VM ID info.\n");
 
 		complete_all(&priv->vm_start);
 		break;
 	case GH_RM_VM_STATUS_RUNNING:
-		dev_info(priv->dev, "vm(%d) started running\n", vm_status_payload->vmid);
+		if (priv->vm_status != GH_RM_VM_STATUS_RUNNING) {
+			priv->vm_status = GH_RM_VM_STATUS_RUNNING;
+			now = ktime_get();
+			delta = ktime_to_us(ktime_sub(now, priv->request_vm_start_time));
+			dev_info(priv->dev, "VM(%d) started running in %lu us\n",
+					vm_status_payload->vmid);
+		}
+		break;
+	case GH_RM_VM_STATUS_RESET:
+		if (priv->ext_region_supported)
+			vm_reclaim_ext_region(priv);
 		break;
 	default:
 		dev_err(priv->dev, "Unknown notification receieved for vmid = %d vm_status = %d\n",
@@ -182,8 +304,8 @@ static int guestvm_loader_nb_handler(struct notifier_block *this,
 		if (os_status == GH_RM_OS_STATUS_BOOT) {
 			priv->os_status = os_status;
 			now = ktime_get();
-			delta = ktime_to_ns(ktime_sub(now, priv->vm_isol_start));
-			dev_info(priv->dev, "VM(%d) booted in %lu ns\n",
+			delta = ktime_to_us(ktime_sub(now, priv->request_vm_start_time));
+			dev_info(priv->dev, "VM(%d) booted in %lu us\n",
 					    priv->vmid, delta);
 		}
 	}
@@ -192,10 +314,10 @@ static int guestvm_loader_nb_handler(struct notifier_block *this,
 		if (app_status == GH_RM_APP_STATUS_TUI_SERVICE_BOOT) {
 			priv->app_status = app_status;
 			now = ktime_get();
-			delta = ktime_to_ns(ktime_sub(now, priv->vm_isol_start));
-			dev_info(priv->dev, "Unisolating VM(%d) cpus after %lu ns: VM app status = %d\n",
+			delta = ktime_to_us(ktime_sub(now, priv->request_vm_start_time));
+			dev_info(priv->dev, "Unisolating VM(%d) cpus after %lu us: VM app status = %d\n",
 					    priv->vmid, delta, app_status);
-			complete(&isolation_done);
+			complete(&priv->isolation_done);
 		}
 	}
 
@@ -213,6 +335,28 @@ static int vm_load(struct guestvm_loader_private *priv)
 	void *virt;
 	int ret;
 	struct device *dev = priv->dev;
+
+	node = of_parse_phandle(dev->of_node, "ext-region", 0);
+	if (node) {
+		priv->ext_region_supported = true;
+		ret = of_address_to_resource(node, 0, &res);
+		if (ret) {
+			dev_err(dev,
+				"error %d getting \"ext-region\" resource\n",
+				ret);
+			return -EINVAL;
+		}
+
+		priv->ext_region.ext_phys = res.start;
+		priv->ext_region.ext_size = (size_t)resource_size(&res);
+		ret = of_property_read_u32(dev->of_node, "ext-label",
+					   &priv->ext_region.ext_label);
+		if (ret) {
+			dev_err(dev, "DT error getting \"ext-label\": %d\n",
+				ret);
+			return -EINVAL;
+		}
+	}
 
 	node = of_parse_phandle(dev->of_node, "memory-region", 0);
 	if (!node) {
@@ -256,6 +400,16 @@ static int vm_load(struct guestvm_loader_private *priv)
 		goto mem_unmap;
 	}
 
+	if (priv->ext_region_supported) {
+		ret = vm_provide_ext_region(priv);
+		if (ret) {
+			dev_err(priv->dev,
+				"Failed to provide memory for ext-region to vm: %s, %d\n",
+				priv->vm_name, ret);
+			goto mem_unmap;
+		}
+	}
+
 	ret = qcom_scm_pas_auth_and_reset(priv->pas_id);
 	if (ret)
 		dev_err(dev, "error %d authenticating \"%s\"\n", ret, fw_name);
@@ -275,6 +429,8 @@ static ssize_t guestvm_loader_start(struct kobject *kobj,
 	struct guestvm_loader_private *priv;
 	int ret = 0;
 	bool boot = false;
+	ktime_t now;
+	u64 delta;
 
 	ret = kstrtobool(buf, &boot);
 	if (ret)
@@ -288,6 +444,8 @@ static ssize_t guestvm_loader_start(struct kobject *kobj,
 	}
 
 	if (boot) {
+		priv->request_vm_start_time = ktime_get();
+
 		priv->vm_status = GH_RM_VM_STATUS_INIT;
 		ret = gh_rm_vm_alloc_vmid(get_gh_vm_name(priv->vm_name),
 							&priv->vmid);
@@ -303,21 +461,21 @@ static ssize_t guestvm_loader_start(struct kobject *kobj,
 			return ret;
 		}
 		priv->vm_loaded = true;
+		now = ktime_get();
+		delta = ktime_to_us(ktime_sub(now, priv->request_vm_start_time));
+		dev_info(priv->dev, "VM(%d) loaded in %lu us\n", priv->vmid, delta);
 
 		if (wait_for_completion_interruptible(&priv->vm_start)) {
 			dev_err(priv->dev, "VM start completion interrupted\n");
 			return count;
 		}
 
-		priv->vm_status = GH_RM_VM_STATUS_RUNNING;
-
-		priv->vm_isol_start = ktime_get();
 		if (priv->iso_needed) {
-			INIT_WORK(&unisolation_work, guestvm_unisolate_work);
-			schedule_work(&unisolation_work);
-			guestvm_isolate_cpu();
-			mod_timer(&guestvm_cpu_isolate_timer, jiffies +
-					msecs_to_jiffies(guestvm_unisolate_timeout));
+			INIT_WORK(&priv->unisolation_work, guestvm_unisolate_work);
+			schedule_work(&priv->unisolation_work);
+			guestvm_isolate_cpu(priv);
+			mod_timer(&priv->guestvm_cpu_isolate_timer, jiffies +
+					msecs_to_jiffies(priv->guestvm_unisolate_timeout));
 		}
 
 		ret = gh_rm_vm_start(priv->vmid);
@@ -376,7 +534,7 @@ static int guestvm_loader_probe(struct platform_device *pdev)
 	}
 
 	init_completion(&priv->vm_start);
-	init_completion(&isolation_done);
+	init_completion(&priv->isolation_done);
 	priv->guestvm_nb.notifier_call = guestvm_loader_nb_handler;
 	priv->guestvm_nb.priority = 1;
 	ret = gh_rm_register_notifier(&priv->guestvm_nb);
@@ -401,15 +559,15 @@ static int guestvm_loader_probe(struct platform_device *pdev)
 					reserve_cpus, 0, NUM_RESERVED_CPUS);
 	for (i = 0; i < reserve_cpus_len; i++)
 		if (reserve_cpus[i] < num_possible_cpus())
-			cpumask_set_cpu(reserve_cpus[i], &guestvm_reserve_cpus);
+			cpumask_set_cpu(reserve_cpus[i], &priv->guestvm_reserve_cpus);
 
 	ret = of_property_read_u32(pdev->dev.of_node, "qcom,unisolate-timeout-ms",
-				&guestvm_unisolate_timeout);
+				&priv->guestvm_unisolate_timeout);
 	if (ret) {
 		pr_warn("%s: no unisolate timeout specified\n", __func__);
-		guestvm_unisolate_timeout = DEFAULT_UNISO_TIMEOUT_MS;
+		priv->guestvm_unisolate_timeout = DEFAULT_UNISO_TIMEOUT_MS;
 	}
-	timer_setup(&guestvm_cpu_isolate_timer, guestvm_timer_callback, 0);
+	timer_setup(&priv->guestvm_cpu_isolate_timer, guestvm_timer_callback, 0);
 
 no_iso:
 	priv->vm_status = GH_RM_VM_STATUS_NO_STATE;
