@@ -4384,6 +4384,7 @@
 
 		qcom,firmware-name = "modem";
 		memory-region = <&pil_modem_mem>;
+		interconnects = <&mc_virt MASTER_LLCC &mc_virt SLAVE_EBI1>;
 		qcom,proxy-timeout-ms = <10000>;
 		qcom,sysmon-id = <0>;
 		qcom,minidump-id = <3>;
