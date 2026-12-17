@@ -3907,7 +3907,7 @@ static int sdhci_msm_gcc_reset(struct device *dev, struct sdhci_host *host)
 	return ret;
 }
 
-#if IS_ENABLED(CONFIG_QTI_HW_KEY_MANAGER)
+#if IS_ENABLED(CONFIG_QTI_HW_KEY_MANAGER) && !IS_ENABLED(CONFIG_QTI_HW_KEY_MANAGER_V1)
 static void sdhci_msm_hwkm_ice_init(struct sdhci_msm_host *msm_host)
 {
 	struct ice_mmio_data mmio_data;
@@ -3947,7 +3947,7 @@ static void sdhci_msm_hw_reset(struct sdhci_host *host)
 	if (host->mmc->card)
 		mmc_power_cycle(host->mmc, host->mmc->card->ocr);
 #endif
-#if IS_ENABLED(CONFIG_QTI_HW_KEY_MANAGER)
+#if IS_ENABLED(CONFIG_QTI_HW_KEY_MANAGER) && !IS_ENABLED(CONFIG_QTI_HW_KEY_MANAGER_V1)
 	sdhci_msm_hwkm_ice_init(msm_host);
 #endif
 	return;
