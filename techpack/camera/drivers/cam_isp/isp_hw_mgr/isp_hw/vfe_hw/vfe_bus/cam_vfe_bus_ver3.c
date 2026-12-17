@@ -1908,7 +1908,9 @@ static int cam_vfe_bus_ver3_deinit_comp_grp(
 	comp_grp->bottom_half_handler = NULL;
 	comp_grp->hw_intf = NULL;
 
-	list_del_init(&comp_grp->list);
+	/* unused comp_grps never had list initialised; list_del on NULL oopses at unbind */
+	if (comp_grp->list.next)
+		list_del_init(&comp_grp->list);
 	comp_grp->res_state = CAM_ISP_RESOURCE_STATE_UNAVAILABLE;
 
 	comp_grp->res_priv = NULL;
