@@ -720,4 +720,6 @@ int cam_soc_util_reg_dump_to_cmd_buf(void *ctx,
  */
 int cam_soc_util_print_clk_freq(struct cam_hw_soc_info *soc_info);
 
+int cam_soc_util_supplies_ready(struct device *dev);
+
 #endif /* _CAM_SOC_UTIL_H_ */

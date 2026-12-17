@@ -2613,3 +2613,34 @@ int cam_soc_util_print_clk_freq(struct cam_hw_soc_info *soc_info)
 
 	return 0;
 }
+
+/*
+ * Returns -EPROBE_DEFER while any regulator named by a "*-supply" property of
+ * the device's node is not registered yet. Sensor-side components call this
+ * before component_add(): a master bind that fails on a missing supply
+ * unwinds every camera component, and those unbind paths are fragile.
+ */
+int cam_soc_util_supplies_ready(struct device *dev)
+{
+	struct property *prop;
+	struct regulator *reg;
+	char name[64];
+	size_t len;
+
+	for_each_property_of_node(dev->of_node, prop) {
+		len = strlen(prop->name);
+		if (len <= 7 || strcmp(prop->name + len - 7, "-supply") ||
+		    len - 7 >= sizeof(name))
+			continue;
+		memcpy(name, prop->name, len - 7);
+		name[len - 7] = '\0';
+		reg = regulator_get_optional(dev, name);
+		if (IS_ERR(reg)) {
+			if (PTR_ERR(reg) == -EPROBE_DEFER)
+				return -EPROBE_DEFER;
+			continue;
+		}
+		regulator_put(reg);
+	}
+	return 0;
+}

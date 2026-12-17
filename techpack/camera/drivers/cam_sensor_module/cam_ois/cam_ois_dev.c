@@ -3,6 +3,7 @@
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
  */
 
+#include "cam_soc_util.h"
 #include "cam_ois_dev.h"
 #include "cam_req_mgr_dev.h"
 #include "cam_ois_soc.h"
@@ -390,6 +391,10 @@ static int32_t cam_ois_platform_driver_probe(
 	int rc = 0;
 
 	CAM_DBG(CAM_OIS, "Adding OIS Sensor component");
+	rc = cam_soc_util_supplies_ready(&pdev->dev);
+	if (rc)
+		return rc;
+
 	rc = component_add(&pdev->dev, &cam_ois_component_ops);
 	if (rc)
 		CAM_ERR(CAM_OIS, "failed to add component rc: %d", rc);
