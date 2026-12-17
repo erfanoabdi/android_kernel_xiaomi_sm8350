@@ -5574,6 +5574,7 @@
 		/* offset=(0xC8*6) + (0x10*2) */
 		qcom,tcs_offset_ipa = <0x4D0>;
 		qcom,bt-reset-gpio = <&tlmm 65 0>; /* BT_EN */
+		qcom,wl-reset-gpio = <&tlmm 64 0>; /* WL_EN */
 		qcom,bt-sw-ctrl-gpio = <&tlmm 153 0>; /* SW_CTRL */
 		qcom,bt-vdd-aon-supply = <&S11B>;
 		qcom,bt-vdd-dig-supply = <&S11B>;
@@ -5581,10 +5582,10 @@
 		qcom,bt-vdd-rfa2-supply = <&S12B>;
 		qcom,bt-vdd-asd-supply = <&L7E>;
 
-		qcom,bt-vdd-aon-config = <950000 950000 0 1>;
-		qcom,bt-vdd-dig-config = <950000 950000 0 1>;
-		qcom,bt-vdd-rfa1-config = <1880000 1880000 0 1>;
-		qcom,bt-vdd-rfa2-config = <1350000 1350000 0 1>;
+		qcom,bt-vdd-aon-config = <1012000 1012000 0 1>;
+		qcom,bt-vdd-dig-config = <1012000 1012000 0 1>;
+		qcom,bt-vdd-rfa1-config = <1900000 1952000 0 1>;
+		qcom,bt-vdd-rfa2-config = <1350000 1360000 0 1>;
 		qcom,bt-vdd-asd-config = <2800000 2800000 0 1>;
 	};
 
