@@ -395,6 +395,7 @@ struct arm_smmu_device {
 #define ARM_SMMU_OPT_3LVL_TABLES	(1 << 2)
 #define ARM_SMMU_OPT_NO_ASID_RETENTION	(1 << 3)
 #define ARM_SMMU_OPT_DISABLE_ATOS	(1 << 4)
+#define ARM_SMMU_OPT_SKIP_INIT		(1 << 6)
 #define ARM_SMMU_OPT_CONTEXT_FAULT_RETRY	(1 << 5)
 	u32				options;
 	enum arm_smmu_arch_version	version;
