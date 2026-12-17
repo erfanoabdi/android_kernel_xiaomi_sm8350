@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/dma-direction.h>
@@ -165,7 +166,7 @@ void *msm_cvp_open(int core_id, int session_type)
 		list_for_each_entry(inst, &core->instances, list)
 			dprintk(CVP_ERR, "inst %pK, cmd %d id %d\n",
 				inst, inst->cur_cmd_type,
-				hash32_ptr(inst->session));
+				inst->sess_id);
 		mutex_unlock(&core->lock);
 
 		return NULL;
@@ -211,6 +212,7 @@ void *msm_cvp_open(int core_id, int session_type)
 
 	mutex_lock(&core->lock);
 	list_add_tail(&inst->list, &core->instances);
+	core->ssr_sess_cnt++;
 	mutex_unlock(&core->lock);
 
 	__init_fence_queue(inst);
@@ -273,8 +275,8 @@ static void msm_cvp_clean_sess_queue(struct msm_cvp_inst *inst,
 
 static void msm_cvp_cleanup_instance(struct msm_cvp_inst *inst)
 {
-	bool empty;
-	int max_retries;
+	bool empty, empty_dsp;
+	int max_retries, max_retries_dsp;
 	struct msm_cvp_frame *frame;
 	struct cvp_session_queue *sq, *sqf;
 
@@ -287,7 +289,26 @@ static void msm_cvp_cleanup_instance(struct msm_cvp_inst *inst)
 	sq = &inst->session_queue;
 
 	max_retries =  inst->core->resources.msm_cvp_hw_rsp_timeout >> 1;
+	max_retries_dsp = max_retries;
 	msm_cvp_session_queue_stop(inst);
+
+wait_dsp:
+	mutex_lock(&inst->cvpdspbufs.lock);
+	empty_dsp = list_empty(&inst->cvpdspbufs.list);
+	if (!empty_dsp && max_retries_dsp > 0) {
+		mutex_unlock(&inst->cvpdspbufs.lock);
+		usleep_range(1000, 2000);
+		max_retries_dsp--;
+		goto wait_dsp;
+	}
+	mutex_unlock(&inst->cvpdspbufs.lock);
+
+	dprintk(CVP_DBG, "empty_dsp %d, retry %d\n", (int)empty_dsp,
+	(inst->core->resources.msm_cvp_hw_rsp_timeout >> 1) - max_retries_dsp);
+	if (!empty_dsp) {
+		dprintk(CVP_WARN,
+			"Failed to process DSP frames before session close\n");
+	}
 
 wait:
 	mutex_lock(&inst->frames.lock);
@@ -349,7 +370,7 @@ int msm_cvp_destroy(struct msm_cvp_inst *inst)
 	synx_uninitialize(inst->synx_session_id);
 
 	pr_info(CVP_DBG_TAG "Closed cvp instance: %pK session_id = %d\n",
-		"sess", inst, hash32_ptr(inst->session));
+		"sess", inst, inst->sess_id);
 	if (inst->cur_cmd_type)
 		dprintk(CVP_ERR, "deleted instance has pending cmd %d\n",
 				inst->cur_cmd_type);

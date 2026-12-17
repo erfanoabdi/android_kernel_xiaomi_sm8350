@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
  */
 
 #ifndef __CVP_HFI_API_H__
@@ -231,6 +231,8 @@ enum hal_command_response {
 	HAL_SESSION_ICA_FRAME_CMD_DONE,
 	HAL_SESSION_FD_FRAME_CMD_DONE,
 	HAL_SESSION_PROPERTY_INFO,
+	HAL_SESSION_CHROMA_SET_DONE,
+	HAL_SESSION_CHROMA_REL_DONE,
 	HAL_SESSION_ERROR,
 	HAL_RESPONSE_UNUSED = 0x10000000,
 };
@@ -355,10 +357,8 @@ struct cvp_hfi_device {
 	int (*validate_session)(void *sess, const char *func);
 };
 
-typedef void (*hfi_cmd_response_callback) (enum hal_command_response cmd,
-			void *data);
-typedef void (*msm_cvp_callback) (enum hal_command_response response,
-			void *callback);
+typedef void (*hfi_cmd_response_callback) (u32 cmd, void *data);
+typedef void (*msm_cvp_callback) (u32 response, void *callback);
 
 struct cvp_hfi_device *cvp_hfi_initialize(enum msm_cvp_hfi_type hfi_type,
 		u32 device_id, struct msm_cvp_platform_resources *res,
