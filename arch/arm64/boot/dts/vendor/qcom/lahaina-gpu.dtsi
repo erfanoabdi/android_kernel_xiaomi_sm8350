@@ -271,6 +271,10 @@
 		mboxes = <&qmp_aop 0>;
 		mbox-names = "aop";
 
+		/* kgsl attaches the GMU device itself, as msm-5.4 did */
+		iommus = <&kgsl_smmu 0x5 0x400>;
+		qcom,iommu-dma = "disabled";
+
 		gmu_user: gmu_user {
 			compatible = "qcom,smmu-gmu-user-cb";
 			iommus = <&kgsl_smmu 0x4 0x400>;
