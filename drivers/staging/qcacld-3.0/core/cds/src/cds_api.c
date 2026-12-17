@@ -69,6 +69,7 @@
 #include <asm/dma-iommu.h>
 #endif
 #include <linux/iommu.h>
+#include <linux/qcom-iommu-util.h>
 #endif
 
 #ifdef QCA_WIFI_QCA8074
