@@ -60,6 +60,7 @@ static void boot_wd_fire(struct work_struct *work)
 {
 	pr_emerg("qcom-reboot-reason: boot watchdog expired after %ds, rebooting to bootloader\n",
 		 boot_wd);
+	reboot_mode = REBOOT_WARM;	/* keep DDR, so pstore survives */
 	kernel_restart("bootloader");
 }
 static DECLARE_DELAYED_WORK(boot_wd_work, boot_wd_fire);
