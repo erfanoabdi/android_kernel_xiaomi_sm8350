@@ -630,7 +630,9 @@ done:
 
 static void shift_voice_devices(u32 idx)
 {
-	for (; idx < rtac_voice_data.num_of_voice_combos - 1; idx++) {
+	/* bound by the array too: clang 14 FORTIFY otherwise sees a read past voice[] */
+	for (; idx < rtac_voice_data.num_of_voice_combos - 1 &&
+	     idx + 1 < RTAC_MAX_ACTIVE_VOICE_COMBOS; idx++) {
 		memcpy(&rtac_voice_data.voice[idx],
 			&rtac_voice_data.voice[idx + 1],
 			sizeof(rtac_voice_data.voice[idx]));
