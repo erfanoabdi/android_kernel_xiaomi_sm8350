@@ -5103,7 +5103,11 @@ void cnss_pci_device_crashed(struct cnss_pci_data *pci_priv)
 	 * will be done as part of DRIVER_RECOVERY event and get
 	 * serialized with other events.
 	 */
+#if IS_ENABLED(CONFIG_MSM_SUBSYSTEM_RESTART)
+	cnss_device_crashed(&pci_priv->pci_dev->dev);
+#else
 	cnss_recovery_handler(plat_priv);
+#endif
 }
 
 static int cnss_mhi_pm_runtime_get(struct mhi_controller *mhi_ctrl)
