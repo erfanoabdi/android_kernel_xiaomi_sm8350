@@ -27,6 +27,11 @@
 /* No upper/lower limit requirement */
 #define THERMAL_NO_LIMIT	((u32)~0)
 
+/* upper limit requirement (msm-5.4 DTs use it as an offset from max_state) */
+#ifndef THERMAL_MAX_LIMIT
+#define THERMAL_MAX_LIMIT	(THERMAL_NO_LIMIT - 1)
+#endif
+
 /* Default weight of a bound cooling device */
 #define THERMAL_WEIGHT_DEFAULT 0
 
