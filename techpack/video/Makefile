@@ -5,6 +5,7 @@ ifneq ($(CONFIG_ARCH_QTI_VM), y)
 ifeq ($(CONFIG_ARCH_LAHAINA), y)
 include $(srctree)/techpack/video/config/konavid.conf
 LINUXINCLUDE    += -include $(srctree)/techpack/video/config/konavidconf.h
+LINUXINCLUDE    += -include $(srctree)/techpack/video/config/lahainavid_v4l2_compat.h
 endif
 
 # auto-detect subdirs
