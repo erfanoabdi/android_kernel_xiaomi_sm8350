@@ -213,6 +213,10 @@
 				qcom,bus-max-ddr8 = <8>;
 			};
 		};
+
+		zap-shader {
+			memory-region = <&pil_gpu_mem>;
+		};
 	};
 
 	kgsl_msm_iommu: qcom,kgsl-iommu@3da0000 {
