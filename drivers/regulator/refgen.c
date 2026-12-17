@@ -133,6 +133,7 @@ static const struct of_device_id refgen_match_table[] = {
 	{ .compatible = "qcom,refgen-kona-regulator", .data = &refgen_kona_ops},
 	{}
 };
+MODULE_DEVICE_TABLE(of, refgen_match_table);
 
 static int refgen_probe(struct platform_device *pdev)
 {
