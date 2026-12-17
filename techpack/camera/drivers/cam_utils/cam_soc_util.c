@@ -1677,10 +1677,13 @@ int cam_soc_util_request_platform_resource(
 	for (i = 0; i < soc_info->num_clk; i++) {
 		soc_info->clk[i] = clk_get(soc_info->dev,
 			soc_info->clk_name[i]);
-		if (!soc_info->clk[i]) {
-			CAM_ERR(CAM_UTIL, "get failed for %s",
-				soc_info->clk_name[i]);
-			rc = -ENOENT;
+		if (IS_ERR_OR_NULL(soc_info->clk[i])) {
+			/* clk_get() returns an ERR_PTR, e.g. -EPROBE_DEFER before camcc */
+			rc = soc_info->clk[i] ? PTR_ERR(soc_info->clk[i]) : -ENOENT;
+			soc_info->clk[i] = NULL;
+			if (rc != -EPROBE_DEFER)
+				CAM_ERR(CAM_UTIL, "get failed for %s rc %d",
+					soc_info->clk_name[i], rc);
 			goto put_clk;
 		}
 	}
