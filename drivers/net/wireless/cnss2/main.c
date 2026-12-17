@@ -1766,8 +1766,9 @@ static int cnss_cold_boot_cal_done_hdlr(struct cnss_plat_data *plat_priv,
 
 	if (cal_info->cal_status == CNSS_CAL_DONE) {
 		cnss_cal_mem_upload_to_file(plat_priv);
-		if (cancel_delayed_work_sync(&plat_priv->wlan_reg_driver_work)
-		   ) {
+		/* the work is only initialised once the WLAN driver registers */
+		if (plat_priv->wlan_reg_driver_work.work.func &&
+		    cancel_delayed_work_sync(&plat_priv->wlan_reg_driver_work)) {
 			cnss_pr_dbg("Schedule WLAN driver load\n");
 			schedule_delayed_work(&plat_priv->wlan_reg_driver_work,
 					      0);
