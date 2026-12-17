@@ -58,6 +58,13 @@ module_param(panic_to_bootloader, bool, 0644);
 static int boot_wd = 300;
 static bool boot_wd_armed;
 
+static void boot_wd_force(struct timer_list *t)
+{
+	pr_emerg("qcom-reboot-reason: orderly reboot stuck, forcing restart to bootloader\n");
+	emergency_restart();
+}
+static DEFINE_TIMER(boot_wd_backstop, boot_wd_force);
+
 static void boot_wd_fire(struct work_struct *work)
 {
 	pr_emerg("qcom-reboot-reason: boot watchdog expired after %ds, rebooting to bootloader\n",
@@ -73,6 +80,8 @@ static void boot_wd_fire(struct work_struct *work)
 	emergency_remount();
 	msleep(3000);
 #endif
+	/* an orderly restart can hang on a sick system (seen: stuck CPU, blocked probes) */
+	mod_timer(&boot_wd_backstop, jiffies + 30 * HZ);
 	kernel_restart("bootloader");
 }
 static DECLARE_DELAYED_WORK(boot_wd_work, boot_wd_fire);
