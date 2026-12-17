@@ -1443,6 +1443,8 @@ struct subsys_device *subsys_register(struct subsys_desc *desc)
 		return ERR_PTR(-ENOMEM);
 
 	subsys->desc = desc;
+	/* userspace only switches to RELATED later in boot; a crash before that must not reset the SoC */
+	subsys->restart_level = RESET_SUBSYS_COUPLED;
 	subsys->owner = desc->owner;
 	subsys->dev.parent = desc->dev;
 	subsys->dev.bus = &subsys_bus_type;
