@@ -68,10 +68,22 @@ static int glink_probe_smem_reg(struct edge_info *einfo)
 {
 	struct device *dev = einfo->dev;
 
+	int ret;
+
 	einfo->glink = qcom_glink_smem_register(dev, einfo->node);
 	if (IS_ERR_OR_NULL(einfo->glink)) {
 		GLINK_ERR(dev, "register failed for %s\n", einfo->ssr_label);
 		einfo->glink = NULL;
+		return 0;
+	}
+
+	/* the glink core no longer starts the edge itself */
+	ret = qcom_glink_smem_start(einfo->glink);
+	if (ret) {
+		GLINK_ERR(dev, "start failed for %s: %d\n", einfo->ssr_label, ret);
+		qcom_glink_smem_unregister(einfo->glink);
+		einfo->glink = NULL;
+		return 0;
 	}
 	GLINK_INFO("register successful for %s\n", einfo->ssr_label);
 
