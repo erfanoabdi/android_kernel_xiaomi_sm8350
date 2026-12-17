@@ -78,6 +78,7 @@ struct cpufreq_cooling_device {
 	struct list_head node;
 	struct time_in_idle *idle_time;
 	struct freq_qos_request qos_req;
+	struct thermal_cooling_device *cdev;
 };
 
 static DEFINE_IDA(cpufreq_ida);
@@ -456,6 +457,34 @@ static int cpufreq_set_cur_state(struct thermal_cooling_device *cdev,
 
 /* Bind cpufreq callbacks to thermal cooling device ops */
 
+/*
+ * Xiaomi thermal_message/cpu_limits: cap the cluster of @cpu to the highest
+ * cooling state whose frequency is <= @max_freq. 5.4 matched the cdev type
+ * "thermal-cpufreq-<cpu>"; on 5.10 the type carries an ida id, so match the
+ * policy cpumask instead.
+ */
+void cpu_limits_set_level(unsigned int cpu, unsigned int max_freq)
+{
+	struct cpufreq_cooling_device *cpufreq_cdev;
+	unsigned int level;
+
+	mutex_lock(&cooling_list_lock);
+	list_for_each_entry(cpufreq_cdev, &cpufreq_cdev_list, node) {
+		if (!cpumask_test_cpu(cpu, cpufreq_cdev->policy->related_cpus))
+			continue;
+		for (level = 0; level <= cpufreq_cdev->max_level; level++) {
+			if (max_freq >= get_state_freq(cpufreq_cdev, level)) {
+				if (cpufreq_cdev->cdev)
+					cpufreq_cdev->cdev->ops->set_cur_state(
+						cpufreq_cdev->cdev, level);
+				break;
+			}
+		}
+		break;
+	}
+	mutex_unlock(&cooling_list_lock);
+}
+
 static struct thermal_cooling_device_ops cpufreq_cooling_ops = {
 	.get_max_state		= cpufreq_get_max_state,
 	.get_cur_state		= cpufreq_get_cur_state,
@@ -567,6 +596,8 @@ __cpufreq_cooling_register(struct device_node *np,
 						  cooling_ops);
 	if (IS_ERR(cdev))
 		goto remove_qos_req;
+
+	cpufreq_cdev->cdev = cdev;
 
 	mutex_lock(&cooling_list_lock);
 	list_add(&cpufreq_cdev->node, &cpufreq_cdev_list);
