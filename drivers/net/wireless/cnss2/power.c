@@ -915,7 +915,7 @@ set_wlan_en:
 	return ret;
 }
 
-int cnss_power_on_device(struct cnss_plat_data *plat_priv)
+int cnss_power_on_device(struct cnss_plat_data *plat_priv, bool reset)
 {
 	int ret = 0;
 
@@ -934,6 +934,12 @@ int cnss_power_on_device(struct cnss_plat_data *plat_priv)
 	if (ret) {
 		cnss_pr_err("Failed to turn on clocks, err = %d\n", ret);
 		goto vreg_off;
+	}
+
+	/* msm-5.4 probe: WLAN_EN may be left high by the bootloader; pulse it low first */
+	if (reset) {
+		cnss_select_pinctrl_state(plat_priv, false);
+		usleep_range(4000, 5000);
 	}
 
 	ret = cnss_select_pinctrl_enable(plat_priv);
