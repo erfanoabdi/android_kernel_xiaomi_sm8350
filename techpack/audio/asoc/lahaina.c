@@ -7835,6 +7835,15 @@ static struct snd_soc_dai_link msm_lahaina_dai_links[
 			ARRAY_SIZE(msm_afe_rxtx_lb_be_dai_link) +
 			ARRAY_SIZE(msm_wcn_btfm_be_dai_links)];
 
+/*
+ * The flashed (5.4) dtbo sets qcom,wcn-bt=<1>. The SLIMBUS_7 back-end links it adds
+ * defer the whole card until the WCN BT slimbus slave enumerates, which needs a
+ * working BT chip. Skip them until BT works on 5.10.
+ */
+static bool skip_wcn_bt = true;
+module_param(skip_wcn_bt, bool, 0444);
+MODULE_PARM_DESC(skip_wcn_bt, "do not add the WCN BT/FM slimbus back-end dai links");
+
 static int msm_populate_dai_link_component_of_node(
 					struct snd_soc_card *card)
 {
@@ -9210,15 +9219,6 @@ deinit:
 	lahaina_ext_mclk_cfg_deinit(card);
 	return ret;
 }
-
-/*
- * The flashed (5.4) dtbo sets qcom,wcn-bt=<1>. The SLIMBUS_7 back-end links it adds
- * defer the whole card until the WCN BT slimbus slave enumerates, which needs a
- * working BT chip. Skip them until BT works on 5.10.
- */
-static bool skip_wcn_bt = true;
-module_param(skip_wcn_bt, bool, 0444);
-MODULE_PARM_DESC(skip_wcn_bt, "do not add the WCN BT/FM slimbus back-end dai links");
 
 static int msm_asoc_machine_probe(struct platform_device *pdev)
 {
