@@ -5877,6 +5877,12 @@ static int cnss_pci_probe(struct pci_dev *pci_dev,
 	cnss_power_off_device(plat_priv);
 	set_bit(CNSS_PCI_PROBE_DONE, &plat_priv->driver_state);
 
+	/* On haydn 5.10 a runtime resume after the PCIe DRV suspend silently resets the SoC (seen ~5 s into a
+	 * suspend); with runtime PM held off the link stays up and the system is stable. Remove once fixed. */
+	pm_runtime_forbid(&pci_dev->dev);
+	if (pci_dev->bus && pci_dev->bus->self)
+		pm_runtime_forbid(&pci_dev->bus->self->dev);
+
 	return 0;
 
 unreg_mhi:
