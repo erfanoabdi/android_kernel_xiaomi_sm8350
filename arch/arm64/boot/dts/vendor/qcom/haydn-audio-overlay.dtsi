@@ -16,7 +16,7 @@
 &lahaina_snd {
 	qcom,model = "lahaina-mtp-snd-card";
 	qcom,msm-mi2s-master = <1>, <1>, <1>, <1>, <1>, <1>;
-	qcom,wcn-bt = <1>;
+	qcom,wcn-bt = <0>; /* slimbus btfm slave never enumerates on 5.10: SLIMBUS_7 BE defers the whole card */
 	qcom,mi2s-audio-intf = <1>;
 	qcom,auxpcm-audio-intf = <1>;
 	qcom,ext-disp-audio-rx = <0>;
