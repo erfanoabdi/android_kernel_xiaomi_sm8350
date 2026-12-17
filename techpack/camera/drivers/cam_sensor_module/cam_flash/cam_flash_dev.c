@@ -3,6 +3,7 @@
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
  */
 
+#include "cam_soc_util.h"
 #include <linux/module.h>
 #include "cam_flash_dev.h"
 #include "cam_flash_soc.h"
@@ -594,6 +595,10 @@ static int32_t cam_flash_platform_probe(struct platform_device *pdev)
 	int rc = 0;
 
 	CAM_DBG(CAM_FLASH, "Adding Flash Sensor component");
+	rc = cam_soc_util_supplies_ready(&pdev->dev);
+	if (rc)
+		return rc;
+
 	rc = component_add(&pdev->dev, &cam_flash_component_ops);
 	if (rc)
 		CAM_ERR(CAM_FLASH, "failed to add component rc: %d", rc);
