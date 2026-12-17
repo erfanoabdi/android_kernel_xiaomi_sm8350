@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef _MSM_CVP_INTERNAL_H_
@@ -49,6 +50,8 @@
 
 /* Adjust this value to admit non-realtime session */
 #define CVP_RT_PRIO_THRESHOLD 0
+
+#define CVP_MAX_SSR_RETRIES 5
 
 struct msm_cvp_inst;
 
@@ -284,9 +287,12 @@ struct msm_cvp_core {
 	bool smmu_fault_handled;
 	u32 last_fault_addr;
 	bool trigger_ssr;
+	u64 ssr_sess_cnt;
 	unsigned long curr_freq;
 	struct cvp_cycle_info dyn_clk;
 	atomic64_t kernel_trans_id;
+	struct idr sess_idr;
+	struct mutex idr_mtx;
 };
 
 struct msm_cvp_inst {
@@ -298,6 +304,7 @@ struct msm_cvp_inst {
 	struct cvp_session_queue session_queue_fence;
 	struct cvp_session_event event_handler;
 	void *session;
+	u32 sess_id;
 	enum instance_state state;
 	struct msm_cvp_list freqs;
 	struct msm_cvp_list persistbufs;
@@ -319,7 +326,7 @@ struct msm_cvp_inst {
 
 extern struct msm_cvp_drv *cvp_driver;
 
-void cvp_handle_cmd_response(enum hal_command_response cmd, void *data);
+void cvp_handle_cmd_response(u32 cmd, void *data);
 int msm_cvp_trigger_ssr(struct msm_cvp_core *core,
 	enum hal_ssr_trigger_type type);
 int msm_cvp_noc_error_info(struct msm_cvp_core *core);
