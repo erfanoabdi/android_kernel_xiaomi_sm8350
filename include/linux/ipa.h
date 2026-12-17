@@ -1,15 +1,18 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2012-2021, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2024 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 #ifndef _IPA_H_
 #define _IPA_H_
 
+#include <linux/if_ether.h>
+#include <linux/ip.h>
+#include <linux/ipv6.h>
 #include <linux/msm_ipa.h>
 #include <linux/skbuff.h>
 #include <linux/types.h>
-#include <linux/if_ether.h>
 #include <linux/ipa_qmi_service_v01.h>
 #include <linux/msm_gsi.h>
 
@@ -17,8 +20,22 @@
 #define IPA_BW_THRESHOLD_MAX 3
 
 #define IPA_MAX_CH_STATS_SUPPORTED 5
-#define IPA_EP_ARR_SIZE 2
-#define IPA_EP_PER_REG 32
+
+/**
+ * the attributes of the socksv5 options
+ */
+#define IPA_SOCKSv5_ENTRY_VALID	(1ul << 0)
+#define IPA_SOCKSv5_IPV4	(1ul << 1)
+#define IPA_SOCKSv5_IPV6	(1ul << 2)
+#define IPA_SOCKSv5_OPT_TS	(1ul << 3)
+#define IPA_SOCKSv5_OPT_SACK	(1ul << 4)
+#define IPA_SOCKSv5_OPT_WS_STC	(1ul << 5)
+#define IPA_SOCKSv5_OPT_WS_DMC	(1ul << 6)
+
+#define IPA_SOCKsv5_ADD_COM_ID		15
+#define IPA_SOCKsv5_ADD_V6_V4_COM_PM	1
+#define IPA_SOCKsv5_ADD_V4_V6_COM_PM	2
+#define IPA_SOCKsv5_ADD_V6_V6_COM_PM	3
 
 /* Notifiers for rmnet driver */
 #define BUFF_ABOVE_HIGH_THRESHOLD_FOR_DEFAULT_PIPE        1
@@ -474,6 +491,17 @@ struct ipa_ep_cfg_seq {
 	int seq_type;
 };
 
+/**
+ * struct ipa_ep_cfg_ucp - uCP config register
+ * @command: Command ID at uCP, that the packets should hit
+ *
+ * @enable: 0 - Disabled
+ *		1- Enabled
+ */
+struct ipa_ep_cfg_ucp {
+	u16 command;
+	u32 enable;
+};
 /**
  * struct ipa_ep_cfg_ulso - ULSO configurations
  * @ipid_min_max_idx: A value in the range [0, 2]. Determines the registers
@@ -943,6 +971,7 @@ struct ipa_uc_dbg_rtk_ring_stats {
 	u64 busyTime;
 } __packed;
 
+
 /**
  * struct IpaHwStatsWDIRxInfoData_t - Structure holding the WDI Rx channel
  * structures
@@ -1035,6 +1064,8 @@ struct IpaHwStatsWDIInfoData_t {
  * uc is writing (WDI-2.0)
  * @rdy_comp_ring_size: size of the Rx_completion ring in bytes
  * expected to communicate about the Read pointer into the Rx Ring
+ * @is_txr_rn_db_pcie_addr: tx ring PCIE doorbell address
+ * @is_evt_rn_db_pcie_addr: event ring PCIE doorbell address
  */
 struct ipa_wdi_ul_params {
 	phys_addr_t rdy_ring_base_pa;
@@ -1055,6 +1086,8 @@ struct ipa_wdi_ul_params {
  * @rdy_ring_size: size of the Rx ring in bytes
  * @rdy_ring_rp_pa: physical address of the location through which IPA uc is
  * expected to communicate about the Read pointer into the Rx Ring
+ * @is_txr_rn_db_pcie_addr: tx ring PCIE doorbell address
+ * @is_evt_rn_db_pcie_addr: event ring PCIE doorbell address
  */
 struct ipa_wdi_ul_params_smmu {
 	struct sg_table rdy_ring;
@@ -1079,6 +1112,8 @@ struct ipa_wdi_ul_params_smmu {
  * write into to trigger the copy engine
  * @ce_ring_size: Copy Engine Ring size in bytes
  * @num_tx_buffers: Number of pkt buffers allocated
+ * @is_txr_rn_db_pcie_addr: tx ring PCIE doorbell address
+ * @is_evt_rn_db_pcie_addr: event ring PCIE doorbell address
  */
 struct ipa_wdi_dl_params {
 	phys_addr_t comp_ring_base_pa;
@@ -1100,6 +1135,8 @@ struct ipa_wdi_dl_params {
  * write into to trigger the copy engine
  * @ce_ring_size: Copy Engine Ring size in bytes
  * @num_tx_buffers: Number of pkt buffers allocated
+ * @is_txr_rn_db_pcie_addr: tx ring PCIE doorbell address
+ * @is_evt_rn_db_pcie_addr: event ring PCIE doorbell address
  */
 struct ipa_wdi_dl_params_smmu {
 	struct sg_table comp_ring;
@@ -1268,6 +1305,102 @@ struct ipa_smmu_out_params {
 	bool smmu_enable;
 	bool shared_cb;
 };
+
+struct iphdr_rsv {
+	struct iphdr ipv4_temp;  /* 20 bytes */
+	uint32_t rsv1;
+	uint32_t rsv2;
+	uint32_t rsv3;
+	uint32_t rsv4;
+	uint32_t rsv5;
+} __packed;
+
+union ip_hdr_temp {
+	struct iphdr_rsv ipv4_rsv;	/* 40 bytes */
+	struct ipv6hdr ipv6_temp;	/* 40 bytes */
+} __packed;
+
+struct ipa_socksv5_uc_tmpl {
+	uint16_t cmd_id;
+	uint16_t rsv;
+	uint32_t cmd_param;
+	uint16_t pkt_count;
+	uint16_t rsv2;
+	uint32_t byte_count;
+	union ip_hdr_temp ip_hdr;
+	/* 2B src/dst port */
+	uint16_t src_port;
+	uint16_t dst_port;
+
+	/* attribute mask */
+	uint32_t ipa_sockv5_mask;
+
+	/* reqquired update 4B/4B Seq/Ack/SACK */
+	uint32_t out_irs;
+	uint32_t out_iss;
+	uint32_t in_irs;
+	uint32_t in_iss;
+
+	/* option 10B: time-stamp */
+	uint32_t out_ircv_tsval;
+	uint32_t in_ircv_tsecr;
+	uint32_t out_ircv_tsecr;
+	uint32_t in_ircv_tsval;
+
+	/* option 2B: window-scaling/dynamic */
+	uint16_t in_isnd_wscale:4;
+	uint16_t out_isnd_wscale:4;
+	uint16_t in_ircv_wscale:4;
+	uint16_t out_ircv_wscale:4;
+	uint16_t MAX_WINDOW_SIZE;
+	/* 11*4 + 40 bytes = 84 bytes */
+	uint32_t rsv3;
+	uint32_t rsv4;
+	uint32_t rsv5;
+	uint32_t rsv6;
+	uint32_t rsv7;
+	uint32_t rsv8;
+	uint32_t rsv9;
+} __packed;
+/*reserve 16 bytes : 16 bytes+ 40 bytes + 44 bytes = 100 bytes (28 bytes left)*/
+
+struct ipa_socksv5_info {
+	/* ipa-uc info */
+	struct ipa_socksv5_uc_tmpl ul_out;
+	struct ipa_socksv5_uc_tmpl dl_out;
+
+	/* ipacm info */
+	struct ipacm_socksv5_info ul_in;
+	struct ipacm_socksv5_info dl_in;
+
+	/* output: handle (index) */
+	uint16_t handle;
+};
+
+struct ipa_ipv6_nat_uc_tmpl {
+	uint16_t cmd_id;
+	uint16_t rsv;
+	uint32_t cmd_param;
+	uint16_t pkt_count;
+	uint16_t rsv2;
+	uint32_t byte_count;
+	uint64_t private_address_lsb;
+	uint64_t private_address_msb;
+	uint64_t public_address_lsb;
+	uint64_t public_address_msb;
+	uint16_t private_port;
+	uint16_t public_port;
+	uint32_t rsv3;
+	uint64_t rsv4;
+	uint64_t rsv5;
+	uint64_t rsv6;
+	uint64_t rsv7;
+	uint64_t rsv8;
+	uint64_t rsv9;
+	uint64_t rsv10;
+	uint64_t rsv11;
+	uint64_t rsv12;
+} __packed;
 
 #if IS_ENABLED(CONFIG_IPA3)
 /*
@@ -1474,7 +1607,7 @@ int ipa_register_notifier(void *fn_ptr);
 /*
  * ipa_unregister_notifier - Unregister for IPA atomic notifier
  *
- * @fn_ptr - Same function pointer used to get the notification
+ * @fn_ptr - Function pointer to get the notification
  *
  * This funciton will return 0 on success, -EAGAIN if reg fails.
  */
@@ -1579,6 +1712,7 @@ int ipa_dma_init(void);
  */
 int ipa_dma_enable(void);
 
+
 /**
  * ipa_dma_disable()- Unvote for IPA clocks.
  *
@@ -1639,14 +1773,10 @@ void ipa_dma_destroy(void);
 /*
  * Miscellaneous
  */
-void ipa_bam_reg_dump(void);
 
 int ipa_get_ep_mapping(enum ipa_client_type client);
 
 bool ipa_is_ready(void);
-
-void ipa_proxy_clk_vote(void);
-void ipa_proxy_clk_unvote(void);
 
 enum ipa_hw_type ipa_get_hw_type(void);
 
@@ -1663,14 +1793,14 @@ typedef void (*ipa_rmnet_ctl_stop_cb)(void *user_data);
 
 typedef void (*ipa_rmnet_ctl_rx_notify_cb)(void *user_data, void *rx_data);
 
+int ipa_get_default_aggr_time_limit(enum ipa_client_type client,
+	u32 *default_aggr_time_limit);
+
 typedef void (*ipa_rmnet_ll_ready_cb)(void *user_data);
 
 typedef void (*ipa_rmnet_ll_stop_cb)(void *user_data);
 
 typedef void (*ipa_rmnet_ll_rx_notify_cb)(void *user_data, void *rx_data);
-
-int ipa_get_default_aggr_time_limit(enum ipa_client_type client,
-	u32 *default_aggr_time_limit);
 
 /**
  * ipa_register_ipa_ready_cb() - register a callback to be invoked
@@ -1789,6 +1919,15 @@ int ipa_is_vlan_mode(enum ipa_vlan_ifaces iface, bool *res);
  * ipa_get_lan_rx_napi - returns true if NAPI is enabled in the LAN RX dp
  */
 bool ipa_get_lan_rx_napi(void);
+/*
+ * ipa_add_socksv5_conn - add socksv5 info to ipa driver
+ */
+int ipa_add_socksv5_conn(struct ipa_socksv5_info *info);
+
+/*
+ * ipa_del_socksv5_conn - del socksv5 info to ipa driver
+ */
+int ipa_del_socksv5_conn(uint32_t handle);
 
 int ipa_mhi_handle_ipa_config_req(struct ipa_config_req_msg_v01 *config_req);
 int ipa_wigig_save_regs(void);
@@ -1906,17 +2045,17 @@ static inline int ipa_rmnet_ll_xmit(struct sk_buff *skb)
 }
 
 /*
- * Yellow water mark notifier register
+ * Rmnet Notifier register
  */
-static inline int ipa_register_notifier(void *fn_ptr)
+static inline int ipa_register_notifier(struct sk_buff *skb)
 {
 	return -EPERM;
 }
 
 /*
- * Yellow water mark notifier unregister
+ * Rmnet Notifier unregister
  */
-static inline int ipa_unregister_notifier(void *fn_ptr)
+static inline int ipa_unregister_notifier(struct sk_buff *skb)
 {
 	return -EPERM;
 }
@@ -2021,7 +2160,6 @@ static inline void ipa_dma_destroy(void)
 /*
  * Miscellaneous
  */
-
 static inline int ipa_get_wdi_stats(struct IpaHwStatsWDIInfoData_t *stats)
 {
 	return -EPERM;
@@ -2054,6 +2192,12 @@ static inline int ipa_register_ipa_ready_cb(
 	return -EPERM;
 }
 
+static inline int ipa_get_smmu_params(struct ipa_smmu_in_params *in,
+	struct ipa_smmu_out_params *out)
+{
+	return -EPERM;
+}
+
 static inline int ipa_is_vlan_mode(enum ipa_vlan_ifaces iface, bool *res)
 {
 	return -EPERM;
@@ -2062,6 +2206,16 @@ static inline int ipa_is_vlan_mode(enum ipa_vlan_ifaces iface, bool *res)
 static inline bool ipa_get_lan_rx_napi(void)
 {
 	return false;
+}
+
+static inline int ipa_add_socksv5_conn(struct ipa_socksv5_info *info)
+{
+	return -EPERM;
+}
+
+static inline int ipa_del_socksv5_conn(uint32_t handle)
+{
+	return -EPERM;
 }
 
 static inline const struct ipa_gsi_ep_config *ipa_get_gsi_ep_info(
@@ -2097,6 +2251,12 @@ static inline int ipa_uc_reg_rdyCB(
 	return -EPERM;
 }
 
+static inline int ipa_get_default_aggr_time_limit(enum ipa_client_type client,
+	u32 *default_aggr_time_limit)
+{
+	return -EPERM;
+}
+
 static inline int ipa_register_rmnet_ll_cb(
 	void (*ipa_rmnet_ll_ready_cb)(void *user_data1),
 	void *user_data1,
@@ -2104,12 +2264,6 @@ static inline int ipa_register_rmnet_ll_cb(
 	void *user_data2,
 	void (*ipa_rmnet_ll_rx_notify_cb)(void *user_data3, void *rx_data),
 	void *user_data3)
-{
-	return -EPERM;
-}
-
-static inline int ipa_get_default_aggr_time_limit(enum ipa_client_type client,
-	u32 *default_aggr_time_limit)
 {
 	return -EPERM;
 }
@@ -2142,16 +2296,67 @@ static inline int ipa_put_hdr(u32 hdr_hdl)
 	return -EPERM;
 }
 
+static inline int ipa_copy_hdr(struct ipa_ioc_copy_hdr *copy)
+{
+	return -EPERM;
+}
+
+static inline int ipa_register_pull_msg(struct ipa_msg_meta *meta,
+	ipa_msg_pull_fn callback)
+{
+	return -EPERM;
+}
+
 static inline int ipa_deregister_pull_msg(struct ipa_msg_meta *meta)
 {
 	return -EPERM;
 }
 
-/*
- * Miscellaneous
- */
+static inline int ipa_register_intf_ext(const char *name,
+	const struct ipa_tx_intf *tx,
+	const struct ipa_rx_intf *rx,
+	const struct ipa_ext_intf *ext)
+{
+	return -EPERM;
+}
+
+static inline int ipa_tx_dp_mul(enum ipa_client_type src,
+	struct ipa_tx_data_desc *data_desc)
+{
+	return -EPERM;
+}
+
+static inline u16 ipa_get_smem_restr_bytes(void)
+{
+	return -EPERM;
+}
+
+static inline int ipa_create_wdi_mapping(u32 num_buffers,
+	struct ipa_wdi_buffer_info *info)
+{
+	return -EPERM;
+}
+
+static inline int ipa_release_wdi_mapping(u32 num_buffers,
+	struct ipa_wdi_buffer_info *info)
+{
+	return -EPERM;
+}
+
+static inline int ipa_rm_create_resource(
+	struct ipa_rm_create_params *create_params)
+{
+	return -EPERM;
+}
+
 static inline int ipa_rm_delete_resource(
 	enum ipa_rm_resource_name resource_name)
+{
+	return -EPERM;
+}
+
+static inline int ipa_rm_register(enum ipa_rm_resource_name resource_name,
+	struct ipa_rm_register_params *reg_params)
 {
 	return -EPERM;
 }
@@ -2240,6 +2445,18 @@ static inline enum ipa_rm_resource_name ipa_get_rm_resource_from_ep(
 	return -EPERM;
 }
 
+static inline void ipa_bam_reg_dump(void)
+{
+}
+
+static inline void ipa_proxy_clk_vote(void)
+{
+}
+
+static inline void ipa_proxy_clk_unvote(void)
+{
+}
+
 static inline bool ipa_is_client_handle_valid(u32 clnt_hdl)
 {
 	return false;
@@ -2282,3 +2499,4 @@ static inline int ipa_uc_dereg_rdyCB(void)
 }
 
 #endif /* _IPA_H_ */
+

@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only WITH Linux-syscall-note */
 /*
  * Copyright (c) 2013-2021, The Linux Foundation. All rights reserved.
+ *
+ * Copyright (c) 2022 Qualcomm Innovation Center, Inc. All rights reserved.
  */
 
 /*
@@ -52,6 +54,9 @@
 #define QMI_IPA_IPFLTR_NUM_MEQ_32_EQNS_V01 2
 #define QMI_IPA_MAX_PIPES_V01 20
 #define QMI_IPA_MAX_PER_CLIENTS_V01 64
+#define QMI_IPA_MAX_RMNET_ETH_INFO_V01 19
+#define QMI_IPA_MAX_MAC_ADDR_LEN_V01 6
+#define QMI_IPA_MAX_IPV4_ADDR_LEN_V01 4
 
 /*
  * Indicates presence of newly added member to support HW stats.
@@ -111,6 +116,19 @@ enum ipa_platform_type_enum_v01 {
 	/*  Platform identifier -	MSM device with QNX HLOS */
 	IPA_PLATFORM_TYPE_ENUM_MAX_ENUM_VAL_V01 = 2147483647
 	/* To force a 32 bit signed enum.  Do not change or use */
+};
+
+enum ipa_eth_hw_config_enum_v01 {
+	IPA_QMI_ETH_HW_CONFIG_ENUM_MIN_ENUM_VAL_V01 = -2147483647,
+	/**< To force a 32 bit signed enum.  Do not change or use*/
+	IPA_QMI_ETH_HW_NONE_V01 = 0x00,
+	/**<  Ethernet Setting HW Default \n  */
+	IPA_QMI_ETH_HW_VLAN_IP_V01 = 0x01,
+	/**<  Ethernet HW VLAN+IP supported \n  */
+	IPA_QMI_ETH_HW_NON_VLAN_IP_V01 = 0x02,
+	/**<  Ethernet HW NON_VLAN+IP supported   */
+	IPA_QMI_ETH_HW_CONFIG_ENUM_MAX_ENUM_VAL_V01 = 2147483647
+	/**< To force a 32 bit signed enum.  Do not change or use*/
 };
 
 #define QMI_IPA_PLATFORM_TYPE_LE_MHI_V01 \
@@ -385,6 +403,22 @@ struct ipa_init_modem_driver_req_msg_v01 {
 	 */
 	__u8 hw_fiter_stats_info_valid;
 	struct ipa_filter_stats_info_type_v01 hw_filter_stats_info;
+
+	/* optional
+	 * Filter table smem info
+	 * Must be set to true if smem_info
+	 * is being passed(Currently not using it)
+	 */
+	__u8 smem_info_valid;
+	struct ipa_modem_mem_info_type_v01 smem_info;
+
+	/* optional
+	 * IPA Peripheral stats info
+	 * Must be set to true if per_stats_info
+	 * is being passed
+	 */
+	__u8 per_stats_smem_info_valid;
+	struct ipa_modem_mem_info_type_v01 per_stats_smem_info;
 };  /* Message */
 
 /* Response Message; Requests the modem IPA driver about initialization */
@@ -521,6 +555,18 @@ struct ipa_indication_reg_req_msg_v01 {
 	 * QMI_IPA_BW_CHANGE_INDICATION. Setting this field in the request
 	 * message makes sense only when the QMI_IPA_INDICATION_REGISTER_REQ
 	 * is being originated from the master driver.
+	 */
+
+	/* Optional */
+	/*  Rmnet Ethernet MAC Information */
+	__u8 rmnet_eth_mac_info_valid;
+	/* Must be set to true if rmnet_eth_mac_info is being passed */
+	__u8 rmnet_eth_mac_info;
+	/* If set to TRUE, this field indicates that the client wants to
+	 * receive indications about embeddd rmnet_eth mac info via
+	 * QMI_IPA_RMNET_ETH_INFO_INDICATION. Setting this field in the request
+	 * message makes sense only when the QMI_IPA_INDICATION_REGISTER_REQ is
+	 * being originated from the master driver.
 	 */
 };  /* Message */
 
@@ -1827,8 +1873,6 @@ struct ipa_data_usage_quota_info_type_v01 {
 	 */
 };  /* Type */
 
-#define IPA_DATA_WARNING_QUOTA
-
 /* Request Message; Master driver sets a data usage quota value on
  * modem driver
  */
@@ -1846,21 +1890,6 @@ struct ipa_set_data_usage_quota_req_msg_v01 {
 	 * driver. Making this as list for expandability to support more
 	 * APNs in future.
 	 */
-
-	/* Optional */
-	/* APN Warning List */
-	__u8 apn_warning_list_valid;
-	/* Must be set to true if apn_warning_list is being passed */
-	__u32 apn_warning_list_len;
-	/* Must be set to # of elements in apn_warning_list */
-	struct ipa_data_usage_quota_info_type_v01
-		apn_warning_list[QMI_IPA_MAX_APN_V01];
-	/* The list of APNs on which a data usage warning to be set on modem
-	 * driver. For now, only one APN monitoring is supported on modem
-	 * driver. Making this as list for expandability to support more
-	 * APNs in future.
-	 */
-
 };  /* Message */
 
 /* Response Message; Master driver sets a data usage on modem driver. */
@@ -1879,16 +1908,8 @@ struct ipa_data_usage_quota_reached_ind_msg_v01 {
 	/*  APN Quota List */
 	struct ipa_data_usage_quota_info_type_v01 apn;
 	/* This message indicates which APN has the previously set quota
-	 * or warning reached. For now, only one APN monitoring is supported
-	 * on modem driver.
-	 */
-	/* Optional */
-	/* Warning Limit reached indication */
-	/* Must be set to true if is_warning_limit is being passed */
-	__u8 is_warning_limit_valid;
-	__u8 is_warning_limit;
-	/* If set to TRUE, Warning Limit is reached.
-	 * If set to FALSE, Quota Limit is reached.
+	 * reached. For now, only one APN monitoring is supported on modem
+	 * driver.
 	 */
 };  /* Message */
 
@@ -1896,23 +1917,14 @@ struct ipa_data_usage_quota_reached_ind_msg_v01 {
  * the current data usage quota monitoring session.
  */
 struct ipa_stop_data_usage_quota_req_msg_v01 {
-	/* Optional */
-	/* Stop monitoring Quota Limit */
-	/* Must be set to true if is_quota_limit is being passed */
-	__u8 is_quota_limit_valid;
-	__u8 is_quota_limit;
-	/* If set to TRUE, Quota Limit will not be monitored */
-
-	/* Optional */
-	/* Stop monitoring Warning Limit */
-	/* Must be set to true if is_warning_limit is being passed */
-	__u8 is_warning_limit_valid;
-	__u8 is_warning_limit;
-	/* If set to TRUE, Warning Limit will not be monitored */
+	/* This element is a placeholder to prevent the declaration of
+	 *  an empty struct.  DO NOT USE THIS FIELD UNDER ANY CIRCUMSTANCE
+	 */
+	char __placeholder;
 };  /* Message */
 
 /* Response Message; Master driver request modem driver to terminate
- * the current quota or warning limit monitoring session.
+ * the current quota monitoring session.
  */
 struct ipa_stop_data_usage_quota_resp_msg_v01 {
 	/* Mandatory */
@@ -2577,6 +2589,7 @@ enum ipa_ic_type_enum_v01 {
 	DATA_IC_TYPE_AP_V01 = 0x04,
 	DATA_IC_TYPE_Q6_V01 = 0x05,
 	DATA_IC_TYPE_UC_V01 = 0x06,
+	DATA_IC_TYPE_ETH_V01 = 0x07,
 	IPA_IC_TYPE_ENUM_MAX_VAL_V01 = IPA_INT_MAX,
 };
 
@@ -2799,6 +2812,78 @@ struct ipa_move_nat_table_complt_ind_msg_v01 {
 };  /* Message */
 #define QMI_IPA_NAT_TABLE_MOVE_COMPLETE_IND_MAX_MSG_LEN_V01 7
 
+/*
+ * Request Message; QMI request message to request for a dual-backhaul traffic
+ * offloading with ethernet and WWAN and notify the eth-header
+ */
+struct ipa_eth_backhaul_info_req_msg_v01 {
+	/* Mandatory */
+	/*  SRC MAC ADDR */
+	__u8 src_mac_addr[QMI_IPA_MAX_MAC_ADDR_LEN_V01];
+	/* src mac addr of eth hdr */
+	/* Mandatory */
+	/*  DST MAC ADDR */
+	__u8 dst_mac_addr[QMI_IPA_MAX_MAC_ADDR_LEN_V01];
+	/* dst mac addr of eth hdr */
+	/* Mandatory */
+	/*  IPv4 ADDR of ETH0 */
+	__u32 ipv4_addr_eth0[QMI_IPA_MAX_IPV4_ADDR_LEN_V01];
+	/* ipv4 addr of eth0 */
+	/* Mandatory */
+	/*  ETH PIPE */
+	__u8 eth_pipe;
+	/* Specifies eth pipe for Q6 to route UL pkts for ETH backhaul */
+	/* Mandatory */
+	/*  ACTION */
+	__u8 enable;
+	/* Specifies whether eth backhaul is enabled or disabled */
+};  /* Message */
+#define IPA_ETH_BACKHAUL_INFO_REQ_MSG_V01_MAX_MSG_LEN 45
+
+/* Response Message; to notify the status of the dual-backhaul traffic
+ * offloading request using QMI_IPA_ETH_BACKHAUL_INFO_REQ
+ */
+struct ipa_eth_backhaul_info_resp_msg_v01 {
+	/* Mandatory */
+	/* Result Code */
+	struct ipa_qmi_response_type_v01 resp;
+	/*
+	 * Standard response type.
+	 * Standard response type. Contains the following data members:
+	 * qmi_result_type -- QMI_RESULT_SUCCESS or QMI_RESULT_FAILURE
+	 * qmi_error_type  -- Error code. Possible error code values are
+	 * described in the error codes section of each message definition.
+	 */
+};  /* Message */
+#define IPA_ETH_BACKHAUL_INFO_RESP_MSG_V01_MAX_MSG_LEN 7
+
+struct ipa_rmnet_eth_info_type_v01 {
+	__u8 mac_addr[QMI_IPA_MAX_MAC_ADDR_LEN_V01];
+	/* mac addr of rmnet_eth */
+	__u32 mux_id;
+	/* QMAP Mux ID. As a part of the QMAP protocol,
+	 * several data calls may be multiplexed over the same physical transport
+	 * channel. This identifier is used to identify one such data call.
+	 * The maximum value for this identifier is 255.
+	 */
+};  /* Type */
+
+/* Indication Message; This is an indication to send rmnet ethernet information
+ * for embedded wireless ethernet PDU from the modem processor to
+ * the application processor
+ */
+struct ipa_rmnet_eth_info_indication_msg_v01 {
+	/* Optional */
+	/*  Rmnet Ethernet Information */
+	__u8 rmnet_eth_info_valid;
+	/* Must be set to true if rmnet_eth_info is being passed */
+	__u32 rmnet_eth_info_len;
+	/* Must be set to # of elements in rmnet_eth_info */
+	struct ipa_rmnet_eth_info_type_v01 rmnet_eth_info[QMI_IPA_MAX_RMNET_ETH_INFO_V01];
+	/* Rmnet Ethernet Info array */
+};  /* Message */
+#define IPA_RMNET_ETH_INFO_INDICATION_MSG_V01_MAX_MSG_LEN 194
+
 /*Service Message Definition*/
 #define QMI_IPA_INDICATION_REGISTER_REQ_V01 0x0020
 #define QMI_IPA_INDICATION_REGISTER_RESP_V01 0x0020
@@ -2857,9 +2942,12 @@ struct ipa_move_nat_table_complt_ind_msg_v01 {
 #define QMI_IPA_MOVE_NAT_REQ_V01 0x0046
 #define QMI_IPA_MOVE_NAT_RESP_V01 0x0046
 #define QMI_IPA_MOVE_NAT_COMPLETE_IND_V01 0x0046
+#define QMI_IPA_ETH_BACKHAUL_INFO_REQ_V01 0x0047
+#define QMI_IPA_ETH_BACKHAUL_INFO_RESP_V01 0x0047
+#define QMI_IPA_RMNET_ETH_INFO_INDICATION_V01 0x0048
 
 /* add for max length*/
-#define QMI_IPA_INIT_MODEM_DRIVER_REQ_MAX_MSG_LEN_V01 186
+#define QMI_IPA_INIT_MODEM_DRIVER_REQ_MAX_MSG_LEN_V01 197
 #define QMI_IPA_INIT_MODEM_DRIVER_RESP_MAX_MSG_LEN_V01 25
 #define QMI_IPA_INDICATION_REGISTER_REQ_MAX_MSG_LEN_V01 16
 #define QMI_IPA_INDICATION_REGISTER_RESP_MAX_MSG_LEN_V01 7
@@ -2868,7 +2956,7 @@ struct ipa_move_nat_table_complt_ind_msg_v01 {
 #define QMI_IPA_FILTER_INSTALLED_NOTIF_REQ_MAX_MSG_LEN_V01 1899
 #define QMI_IPA_FILTER_INSTALLED_NOTIF_RESP_MAX_MSG_LEN_V01 7
 #define QMI_IPA_MASTER_DRIVER_INIT_COMPLETE_IND_MAX_MSG_LEN_V01 7
-#define QMI_IPA_DATA_USAGE_QUOTA_REACHED_IND_MAX_MSG_LEN_V01 19
+#define QMI_IPA_DATA_USAGE_QUOTA_REACHED_IND_MAX_MSG_LEN_V01 15
 
 
 #define QMI_IPA_ENABLE_FORCE_CLEAR_DATAPATH_REQ_MAX_MSG_LEN_V01 37
@@ -2887,9 +2975,9 @@ struct ipa_move_nat_table_complt_ind_msg_v01 {
 #define QMI_IPA_GET_DATA_STATS_RESP_MAX_MSG_LEN_V01 2234
 #define QMI_IPA_GET_APN_DATA_STATS_REQ_MAX_MSG_LEN_V01 36
 #define QMI_IPA_GET_APN_DATA_STATS_RESP_MAX_MSG_LEN_V01 299
-#define QMI_IPA_SET_DATA_USAGE_QUOTA_REQ_MAX_MSG_LEN_V01 200
+#define QMI_IPA_SET_DATA_USAGE_QUOTA_REQ_MAX_MSG_LEN_V01 100
 #define QMI_IPA_SET_DATA_USAGE_QUOTA_RESP_MAX_MSG_LEN_V01 7
-#define QMI_IPA_STOP_DATA_USAGE_QUOTA_REQ_MAX_MSG_LEN_V01 8
+#define QMI_IPA_STOP_DATA_USAGE_QUOTA_REQ_MAX_MSG_LEN_V01 0
 #define QMI_IPA_STOP_DATA_USAGE_QUOTA_RESP_MAX_MSG_LEN_V01 7
 
 #define QMI_IPA_INIT_MODEM_DRIVER_CMPLT_REQ_MAX_MSG_LEN_V01 4
