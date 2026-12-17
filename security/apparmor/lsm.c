@@ -1073,7 +1073,9 @@ static struct aa_label *sk_peer_label(struct sock *sk)
 		struct sock *peer_sk = unix_peer_get(sk);
 
 		if (peer_sk) {
-			label = aa_get_label(SK_CTX(peer_sk)->label);
+			struct aa_sk_ctx *pctx = SK_CTX(peer_sk);
+
+			label = aa_get_label(pctx->label);
 			sock_put(peer_sk);
 		}
 	}
