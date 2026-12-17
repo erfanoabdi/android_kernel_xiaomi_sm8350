@@ -527,8 +527,7 @@
 		dmas = <&slimbam 3>, <&slimbam 4>;
 		dma-names = "rx", "tx";
 		iommus = <&apps_smmu 0x2026 0x0>;
-		qcom,iommu-dma-addr-pool = <0x40000000 0x10000000>;
-		qcom,iommu-geometry = <0x40000000 0x10000000>;
+		qcom,iommu-dma-addr-pool = <0x40000000 0xc0000000>;
 		qcom,iommu-dma = "fastmap";
 		#address-cells = <1>;
 		#size-cells = <0>;
