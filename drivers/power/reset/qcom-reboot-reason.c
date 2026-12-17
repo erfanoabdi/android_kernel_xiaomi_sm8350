@@ -15,6 +15,8 @@
 #include <linux/nvmem-consumer.h>
 #include <linux/moduleparam.h>
 #include <linux/workqueue.h>
+#include <linux/fs.h>
+#include <linux/delay.h>
 
 struct qcom_reboot_reason {
 	struct device *dev;
@@ -61,6 +63,16 @@ static void boot_wd_fire(struct work_struct *work)
 	pr_emerg("qcom-reboot-reason: boot watchdog expired after %ds, rebooting to bootloader\n",
 		 boot_wd);
 	reboot_mode = REBOOT_WARM;	/* keep DDR, so pstore survives */
+#ifndef MODULE
+	/*
+	 * Userspace may still be writing to userdata; a bare restart left I/O
+	 * errors and an aborted ext4 journal. Both calls only queue work, so a
+	 * hung filesystem cannot stop the fallback reboot.
+	 */
+	emergency_sync();
+	emergency_remount();
+	msleep(3000);
+#endif
 	kernel_restart("bootloader");
 }
 static DECLARE_DELAYED_WORK(boot_wd_work, boot_wd_fire);
