@@ -87,3 +87,8 @@ obj-$(CONFIG_INPUT_XEN_KBDDEV_FRONTEND)	+= xen-kbdfront.o
 obj-$(CONFIG_INPUT_YEALINK)		+= yealink.o
 obj-$(CONFIG_INPUT_IDEAPAD_SLIDEBAR)	+= ideapad_slidebar.o
 
+
+# Xiaomi haydn: F0 low-rate protection and vmax tuning (as on msm-5.4)
+ifeq ($(TARGET_PRODUCT), haydn)
+CFLAGS_qcom-hv-haptics.o += -DQCOM_HAPTIC_F0_PROTECT -DCONFIG_TARGET_PRODUCT_HAYDN
+endif
