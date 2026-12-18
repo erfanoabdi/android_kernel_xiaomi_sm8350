@@ -7,6 +7,8 @@
 #include <linux/kernel.h>
 #include <linux/module.h>
 #include <linux/kprobes.h>
+#include <linux/kallsyms.h>
+#include <linux/string.h>
 #include <linux/irq.h>
 #include <linux/irqdesc.h>
 #include <linux/sched.h>
@@ -25,10 +27,20 @@ static int entry_usb_ep_set_maxpacket_limit(struct kretprobe_instance *ri,
 				struct pt_regs *regs)
 {
 	struct dwc3_ep *dep = (struct dwc3_ep *)regs->regs[0];
-	struct dwc3 *dwc = dep->dwc;
 	struct kprobe_data *data = (struct kprobe_data *)ri->data;
+	char sym[KSYM_SYMBOL_LEN];
 
-	data->dwc = dwc;
+	/*
+	 * usb_ep_set_maxpacket_limit() is called for the endpoints of every
+	 * gadget/UDC driver (e.g. dummy_hcd), not just dwc3's, so only treat the
+	 * argument as a struct dwc3_ep when the caller is the dwc3 endpoint init.
+	 */
+	data->dwc = NULL;
+	sprint_symbol_no_offset(sym, (unsigned long)ri->ret_addr);
+	if (strncmp(sym, "dwc3_gadget_init", strlen("dwc3_gadget_init")))
+		return 0;
+
+	data->dwc = dep->dwc;
 	data->xi0 = dep->number;
 
 	return 0;
@@ -40,9 +52,17 @@ static int exit_usb_ep_set_maxpacket_limit(struct kretprobe_instance *ri,
 	struct kprobe_data *data = (struct kprobe_data *)ri->data;
 	struct dwc3 *dwc = data->dwc;
 	u8 epnum = data->xi0;
-	struct dwc3_ep *dep = dwc->eps[epnum];
-	struct usb_ep *ep = &dep->endpoint;
+	struct dwc3_ep *dep;
+	struct usb_ep *ep;
 
+	if (!dwc || epnum >= DWC3_ENDPOINTS_NUM)
+		return 0;
+
+	dep = dwc->eps[epnum];
+	if (!dep)
+		return 0;
+
+	ep = &dep->endpoint;
 	if (epnum >= 2) {
 		ep->maxpacket_limit = 1024;
 		ep->maxpacket = 1024;
