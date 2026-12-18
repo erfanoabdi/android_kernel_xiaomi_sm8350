@@ -23,6 +23,7 @@
 #include <linux/netfilter_ipv6.h>
 #include <linux/zlib.h>
 #include <net/sock.h>
+#include <net/af_unix.h>
 #include <uapi/linux/mount.h>
 
 #include "include/apparmor.h"
@@ -1064,11 +1065,29 @@ static int apparmor_socket_sock_rcv_skb(struct sock *sk, struct sk_buff *skb)
 static struct aa_label *sk_peer_label(struct sock *sk)
 {
 	struct aa_sk_ctx *ctx = SK_CTX(sk);
+	struct aa_label *label = NULL;
 
 	if (ctx->peer)
-		return ctx->peer;
+		return aa_get_label(ctx->peer);
 
-	return ERR_PTR(-ENOPROTOOPT);
+	/*
+	 * Without unix mediation ctx->peer is never set for AF_UNIX stream
+	 * sockets, so SO_PEERSEC failed with ENOPROTOOPT and dbus-daemon gave
+	 * clients no LinuxSecurityLabel (media-hub aborts on that). Use the
+	 * label of the connected peer socket, which is its creator's label.
+	 */
+	if (sk->sk_family == PF_UNIX) {
+		struct sock *peer_sk = unix_peer_get(sk);
+
+		if (peer_sk) {
+			struct aa_sk_ctx *pctx = SK_CTX(peer_sk);
+
+			label = aa_get_label(pctx->label);
+			sock_put(peer_sk);
+		}
+	}
+
+	return label ? label : ERR_PTR(-ENOPROTOOPT);
 }
 
 /**
@@ -1094,6 +1113,7 @@ static int apparmor_socket_getpeersec_stream(struct socket *sock,
 	slen = aa_label_asxprint(&name, labels_ns(label), peer,
 				 FLAG_SHOW_MODE | FLAG_VIEW_SUBNS |
 				 FLAG_HIDDEN_UNCONFINED, GFP_KERNEL);
+	aa_put_label(peer);
 	/* don't include terminating \0 in slen, it breaks some apps */
 	if (slen < 0) {
 		error = -ENOMEM;

@@ -65,6 +65,7 @@ struct msm_msi {
 	enum msi_type type;
 	spinlock_t cfg_lock; /* lock for configuring Synopsys MSI registers */
 	bool cfg_access; /* control access to MSI registers */
+	bool msi_mask_disable; /* skip PCI MSI cap masking, as msm-5.4 */
 	void __iomem *pcie_cfg;
 
 	void (*mask_irq)(struct irq_data *data);
@@ -162,7 +163,7 @@ static void msm_msi_mask_irq(struct irq_data *data)
 	msi = msi_irq->client->msi;
 
 	spin_lock_irqsave(&msi->cfg_lock, flags);
-	if (msi->cfg_access)
+	if (!msi->msi_mask_disable && msi->cfg_access)
 		pci_msi_mask_irq(data);
 	spin_unlock_irqrestore(&msi->cfg_lock, flags);
 
@@ -213,7 +214,7 @@ static void msm_msi_unmask_irq(struct irq_data *data)
 	msi->unmask_irq(parent_data);
 
 	spin_lock_irqsave(&msi->cfg_lock, flags);
-	if (msi->cfg_access)
+	if (!msi->msi_mask_disable && msi->cfg_access)
 		pci_msi_unmask_irq(data);
 	spin_unlock_irqrestore(&msi->cfg_lock, flags);
 }
@@ -394,6 +395,11 @@ static int msm_msi_irq_domain_alloc(struct irq_domain *domain,
 				msi_irq->hwirq,
 				&msm_msi_bottom_irq_chip, msi_irq,
 				handle_simple_irq, NULL, NULL);
+		/*
+		 * irqbalance rewriting these affinities while the PCIe link is
+		 * suspended hard-resets the SoC on haydn 5.10 (runtime PM).
+		 */
+		irq_set_status_flags(msi_irq->virq, IRQ_NO_BALANCING);
 		client->nr_irqs++;
 		pos++;
 	}
@@ -664,6 +670,8 @@ int msm_msi_init(struct device *dev)
 	msi->of_node = of_node;
 	mutex_init(&msi->mutex);
 	spin_lock_init(&msi->cfg_lock);
+	msi->msi_mask_disable = of_property_read_bool(dev->of_node,
+						"qcom,msi_mask_disable");
 	INIT_LIST_HEAD(&msi->clients);
 
 	prop_val = of_get_address(msi->of_node, 0, NULL, NULL);

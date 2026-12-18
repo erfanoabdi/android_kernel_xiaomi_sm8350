@@ -1031,6 +1031,15 @@ config QCOM_SOC_WATCHDOG
 	  utilize this the Qualcomm Technologies, Inc. watchdog framework must
 	  also be enabled.
 
+config QCOM_EARLY_WATCHDOG
+	bool "Arm the Qualcomm APSS watchdog at early_initcall"
+	depends on QCOM_SOC_WATCHDOG=y
+	help
+	  Bring-up aid: enable the APSS watchdog with a 30 s bite timeout at
+	  early_initcall, so hangs before the watchdog driver probes still
+	  reset the device. The watchdog driver takes over when it probes.
+	  qcom_early_wdt=<seconds> changes the timeout, 0 disables it.
+
 config QCOM_IRQ_STAT
 	bool "QCOM IRQ stats"
 	depends on QCOM_WDT_CORE
@@ -1235,6 +1244,15 @@ config QTI_HW_KEY_MANAGER
 	 and access key manager hardware block. This is used to interface with
 	 HWKM hardware to perform key operations from the kernel which will
 	 be used for storage encryption.
+
+config QTI_HW_KEY_MANAGER_V1
+	bool "Register-based (pre-TME) Hardware Key Manager"
+	depends on QTI_HW_KEY_MANAGER
+	help
+	 Use the register-based HWKM driver for targets without a TME, such
+	 as lahaina: the kernel drives the KM master and the ICE slave
+	 command FIFOs directly (qcom,hwkm node) instead of asking the TME
+	 to broadcast the transport key. Say N for waipio and later.
 
 config MSM_EXT_DISPLAY
 	tristate "MSM External Display Driver"
