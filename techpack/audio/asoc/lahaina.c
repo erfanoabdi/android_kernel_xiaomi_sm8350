@@ -7840,7 +7840,7 @@ static struct snd_soc_dai_link msm_lahaina_dai_links[
  * defer the whole card until the WCN BT slimbus slave enumerates, which needs a
  * working BT chip. Skip them until BT works on 5.10.
  */
-static bool skip_wcn_bt = true;
+static bool skip_wcn_bt = false;
 module_param(skip_wcn_bt, bool, 0444);
 MODULE_PARM_DESC(skip_wcn_bt, "do not add the WCN BT/FM slimbus back-end dai links");
 
