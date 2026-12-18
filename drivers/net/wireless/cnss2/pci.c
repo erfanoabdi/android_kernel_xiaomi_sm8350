@@ -3619,6 +3619,12 @@ static bool rtpm_block = true;
 module_param(rtpm_block, bool, 0644);
 MODULE_PARM_DESC(rtpm_block, "Refuse PCIe runtime suspend (haydn 5.10 workaround)");
 
+/* Resuming within ~20 ms of a PCIe DRV suspend resets the SoC; the link must settle with the ADSP first. */
+static unsigned int rtpm_settle_ms = 500;
+module_param(rtpm_settle_ms, uint, 0644);
+MODULE_PARM_DESC(rtpm_settle_ms, "Minimum ms between a runtime suspend and the next runtime resume");
+static unsigned long rtpm_suspend_jiffies;
+
 static int cnss_pci_runtime_suspend(struct device *dev)
 {
 	int ret = 0;
@@ -3667,6 +3673,9 @@ static int cnss_pci_runtime_suspend(struct device *dev)
 	if (ret)
 		pci_priv->drv_connected_last = 0;
 
+	if (!ret)
+		rtpm_suspend_jiffies = jiffies ? jiffies : 1;
+
 	cnss_pr_vdbg("Runtime suspend status: %d\n", ret);
 
 	return ret;
@@ -3688,6 +3697,14 @@ static int cnss_pci_runtime_resume(struct device *dev)
 	if (pci_priv->pci_link_down_ind) {
 		cnss_pr_dbg("PCI link down recovery is in progress!\n");
 		return -EAGAIN;
+	}
+
+	if (rtpm_suspend_jiffies) {
+		unsigned long due = rtpm_suspend_jiffies + msecs_to_jiffies(rtpm_settle_ms);
+
+		if (time_before(jiffies, due))
+			msleep(jiffies_to_msecs(due - jiffies));
+		rtpm_suspend_jiffies = 0;
 	}
 
 	cnss_pr_vdbg("Runtime resume start\n");
