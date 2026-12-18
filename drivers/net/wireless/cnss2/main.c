@@ -39,7 +39,7 @@
 #define CNSS_EVENT_PENDING		2989
 #define POWER_RESET_MIN_DELAY_MS	100
 
-#define CNSS_QUIRKS_DEFAULT		0
+#define CNSS_QUIRKS_DEFAULT		BIT(DISABLE_DRV)
 #ifdef CONFIG_CNSS_EMULATION
 #define CNSS_MHI_TIMEOUT_DEFAULT	90000
 #define CNSS_MHI_M2_TIMEOUT_DEFAULT	2000
@@ -2110,7 +2110,8 @@ static int cnss_cold_boot_cal_done_hdlr(struct cnss_plat_data *plat_priv,
 			goto out;
 
 		cnss_pr_dbg("Schedule WLAN driver load\n");
-		if (cancel_delayed_work_sync(&plat_priv->wlan_reg_driver_work))
+		if (plat_priv->wlan_reg_driver_work.work.func &&
+		    cancel_delayed_work_sync(&plat_priv->wlan_reg_driver_work))
 			schedule_delayed_work(&plat_priv->wlan_reg_driver_work,
 					      0);
 	}
@@ -2479,7 +2480,7 @@ int cnss_do_ramdump(struct cnss_plat_data *plat_priv)
 	segment.v_address = (void __iomem *)ramdump_info->ramdump_va;
 	segment.size = ramdump_info->ramdump_size;
 
-	return qcom_ramdump(ramdump_info->ramdump_dev, &segment, 1);
+	return do_ramdump(ramdump_info->ramdump_dev, &segment, 1);
 }
 
 int cnss_do_elf_ramdump(struct cnss_plat_data *plat_priv)
@@ -2526,7 +2527,7 @@ int cnss_do_elf_ramdump(struct cnss_plat_data *plat_priv)
 	ramdump_segs->v_address = (void __iomem *)(&meta_info);
 	ramdump_segs->size = sizeof(meta_info);
 
-	ret = qcom_elf_ramdump(info_v2->ramdump_dev, ramdump_segs,
+	ret = do_elf_ramdump(info_v2->ramdump_dev, ramdump_segs,
 			       dump_data->nentries + 1);
 	kfree(ramdump_segs);
 
@@ -4111,7 +4112,7 @@ static int cnss_probe(struct platform_device *plat_dev)
 	 */
 	if (!test_bit(SKIP_DEVICE_BOOT, &plat_priv->ctrl_params.quirks)) {
 retry:
-		ret = cnss_power_on_device(plat_priv);
+		ret = cnss_power_on_device(plat_priv, true);
 		if (ret)
 			goto deinit_misc;
 

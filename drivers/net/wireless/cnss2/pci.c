@@ -1313,6 +1313,9 @@ int cnss_pci_is_device_down(struct device *dev)
 }
 EXPORT_SYMBOL(cnss_pci_is_device_down);
 
+/* msm-5.10 pci-msm has no msm_pcie_reg_dump(); qcacld only uses this for
+ * optional debug dumps on PCIe link failures.
+ */
 void cnss_pci_lock_reg_window(struct device *dev, unsigned long *flags)
 {
 	spin_lock_bh(&pci_reg_window_lock);
@@ -2451,7 +2454,7 @@ static int cnss_qca6174_powerup(struct cnss_pci_data *pci_priv)
 	int ret = 0;
 	struct cnss_plat_data *plat_priv = pci_priv->plat_priv;
 
-	ret = cnss_power_on_device(plat_priv);
+	ret = cnss_power_on_device(plat_priv, false);
 	if (ret) {
 		cnss_pr_err("Failed to power on device, err = %d\n", ret);
 		goto out;
@@ -2561,7 +2564,7 @@ static int cnss_qca6290_powerup(struct cnss_pci_data *pci_priv)
 
 	cnss_get_driver_mode_update_fw_name(plat_priv);
 retry:
-	ret = cnss_power_on_device(plat_priv);
+	ret = cnss_power_on_device(plat_priv, false);
 	if (ret) {
 		cnss_pr_err("Failed to power on device, err = %d\n", ret);
 		goto out;
@@ -3374,6 +3377,12 @@ out:
 	return ret;
 }
 
+/* Runtime PM is usable with non-DRV PCIe suspend (CNSS_QUIRKS_DEFAULT) and non-balanced MSIs
+ * (pci-msm-msi.c); rtpm_block=1 refuses runtime suspend again for debugging. */
+static bool rtpm_block;
+module_param(rtpm_block, bool, 0644);
+MODULE_PARM_DESC(rtpm_block, "Refuse PCIe runtime suspend (debug)");
+
 static int cnss_pci_runtime_suspend(struct device *dev)
 {
 	int ret = 0;
@@ -3381,6 +3390,9 @@ static int cnss_pci_runtime_suspend(struct device *dev)
 	struct cnss_pci_data *pci_priv = cnss_get_pci_priv(pci_dev);
 	struct cnss_plat_data *plat_priv;
 	struct cnss_wlan_driver *driver_ops;
+
+	if (rtpm_block)
+		return -EBUSY;
 
 	if (!pci_priv)
 		return -EAGAIN;
@@ -5100,7 +5112,11 @@ void cnss_pci_device_crashed(struct cnss_pci_data *pci_priv)
 	 * will be done as part of DRIVER_RECOVERY event and get
 	 * serialized with other events.
 	 */
+#if IS_ENABLED(CONFIG_MSM_SUBSYSTEM_RESTART)
+	cnss_device_crashed(&pci_priv->pci_dev->dev);
+#else
 	cnss_recovery_handler(plat_priv);
+#endif
 }
 
 static int cnss_mhi_pm_runtime_get(struct mhi_controller *mhi_ctrl)
@@ -5869,6 +5885,12 @@ static int cnss_pci_probe(struct pci_dev *pci_dev,
 		cnss_pr_err("Failed to suspend PCI link, err = %d\n", ret);
 	cnss_power_off_device(plat_priv);
 	set_bit(CNSS_PCI_PROBE_DONE, &plat_priv->driver_state);
+
+	/* On haydn 5.10 a runtime resume after the PCIe DRV suspend silently resets the SoC (seen ~5 s into a
+	 * suspend); with runtime PM held off the link stays up and the system is stable. Remove once fixed. */
+	pm_runtime_forbid(&pci_dev->dev);
+	if (pci_dev->bus && pci_dev->bus->self)
+		pm_runtime_forbid(&pci_dev->bus->self->dev);
 
 	return 0;
 
