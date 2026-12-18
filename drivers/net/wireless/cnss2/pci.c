@@ -3613,11 +3613,11 @@ out:
 	return ret;
 }
 
-/* A runtime resume after the PCIe DRV suspend silently resets the SoC on haydn 5.10. Refuse to runtime suspend
- * until that path is fixed (cnss2.rtpm_block=0 to re-enable for debugging). */
-static bool rtpm_block = true;
+/* Runtime PM is usable with non-DRV PCIe suspend (CNSS_QUIRKS_DEFAULT) and non-balanced MSIs
+ * (pci-msm-msi.c); rtpm_block=1 refuses runtime suspend again for debugging. */
+static bool rtpm_block;
 module_param(rtpm_block, bool, 0644);
-MODULE_PARM_DESC(rtpm_block, "Refuse PCIe runtime suspend (haydn 5.10 workaround)");
+MODULE_PARM_DESC(rtpm_block, "Refuse PCIe runtime suspend (debug)");
 
 static int cnss_pci_runtime_suspend(struct device *dev)
 {

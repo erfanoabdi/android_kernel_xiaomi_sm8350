@@ -395,6 +395,11 @@ static int msm_msi_irq_domain_alloc(struct irq_domain *domain,
 				msi_irq->hwirq,
 				&msm_msi_bottom_irq_chip, msi_irq,
 				handle_simple_irq, NULL, NULL);
+		/*
+		 * irqbalance rewriting these affinities while the PCIe link is
+		 * suspended hard-resets the SoC on haydn 5.10 (runtime PM).
+		 */
+		irq_set_status_flags(msi_irq->virq, IRQ_NO_BALANCING);
 		client->nr_irqs++;
 		pos++;
 	}
