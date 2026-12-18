@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2019-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022, Qualcomm Innovation Center, Inc. All rights reserved.
  */
 #define pr_fmt(fmt) "synx: " fmt
 
@@ -172,11 +171,12 @@ void synx_util_object_destroy(struct synx_coredata *synx_obj)
 		}
 
 		/* clear the hash table entry */
-		entry = synx_util_release_data(sync_id, type);
+		entry = synx_util_retrieve_data(sync_id, type);
 		if (entry && type == SYNX_TYPE_CSL) {
 			spin_lock_bh(&camera_tbl_lock);
-			kref_put(&entry->refcount, synx_util_destroy_data);
+			hash_del(&entry->node);
 			spin_unlock_bh(&camera_tbl_lock);
+			kfree(entry);
 		}
 
 		rc = bind_ops->deregister_callback(
@@ -246,7 +246,6 @@ int synx_util_init_handle(struct synx_client *client,
 	synx_data->handle = h_synx;
 	synx_data->synx_obj = synx_obj;
 	kref_init(&synx_data->internal_refcount);
-	synx_data->rel_count = 1;
 	mutex_unlock(&client->synx_table_lock[idx]);
 
 	*new_synx = h_synx;
@@ -588,9 +587,6 @@ struct synx_handle_coredata *synx_util_acquire_handle(
 	} else if (synx_data->handle != h_synx) {
 		pr_err("[sess: %u] stale object handle %d\n",
 			client->id, h_synx);
-	} else if (synx_data->rel_count == 0) {
-		pr_err("[sess: %u] released object handle %d\n",
-			client->id, h_synx);
 	} else if (!kref_read(&synx_data->internal_refcount)) {
 		pr_err("[sess: %u] destroyed object handle %d\n",
 			client->id, h_synx);
@@ -648,10 +644,6 @@ int synx_util_update_handle(struct synx_client *client,
 					synx_data->synx_obj = entry->data;
 					synx_util_get_object(synx_data->synx_obj);
 					*synx_handle = NULL;
-					/* release reference from retrieve data */
-					spin_lock_bh(&camera_tbl_lock);
-					kref_put(&entry->refcount, synx_util_destroy_data);
-					spin_unlock_bh(&camera_tbl_lock);
 				} else {
 					kref_get(&synx_data->internal_refcount);
 					*synx_handle = synx_data;
@@ -941,7 +933,6 @@ struct synx_coredata *synx_util_import_object(struct synx_import_params *params)
 	if (synx_data->handle != params->h_synx) {
 		pr_err("[sess: %u] stale import handle %d\n",
 			ex_client->id, params->h_synx);
-		synx_obj = NULL;
 		goto fail;
 	}
 
@@ -1186,7 +1177,7 @@ static void synx_client_destroy(struct kref *kref)
 {
 	struct synx_client_metadata *client_metadata =
 		container_of(kref, struct synx_client_metadata, refcount);
-	u32 id;
+	u32 id = client_metadata->client->id;
 	struct synx_cleanup_cb *client_cb;
 
 	if (!client_metadata->client) {
@@ -1293,11 +1284,9 @@ int synx_util_save_data(u32 key, u32 tbl, void *data)
 
 	entry->key = key;
 	entry->data = data;
-	kref_init(&entry->refcount);
 
 	switch (tbl) {
 	case SYNX_CAMERA_ID_TBL:
-		synx_util_get_object((struct synx_coredata *) data);
 		spin_lock_bh(&camera_tbl_lock);
 		hash_add(synx_camera_id_tbl, &entry->node, key);
 		spin_unlock_bh(&camera_tbl_lock);
@@ -1329,7 +1318,6 @@ struct hash_key_data *synx_util_retrieve_data(u32 key,
 		hash_for_each_possible(synx_camera_id_tbl,
 			curr, node, key) {
 			if (curr->key == key) {
-				kref_get(&curr->refcount);
 				entry = curr;
 				break;
 			}
@@ -1341,7 +1329,6 @@ struct hash_key_data *synx_util_retrieve_data(u32 key,
 		hash_for_each_possible(synx_global_key_tbl,
 			curr, node, key) {
 			if (curr->key == key) {
-				kref_get(&curr->refcount);
 				entry = curr;
 				break;
 			}
@@ -1354,53 +1341,4 @@ struct hash_key_data *synx_util_retrieve_data(u32 key,
 	}
 
 	return entry;
-}
-
-struct hash_key_data *synx_util_release_data(u32 key,
-	u32 tbl)
-{
-	void *entry = NULL;
-	struct hash_key_data *curr = NULL;
-	struct hlist_node *tmp_node;
-
-	switch (tbl) {
-	case SYNX_CAMERA_ID_TBL:
-		spin_lock_bh(&camera_tbl_lock);
-		hash_for_each_possible_safe(synx_camera_id_tbl,
-			curr, tmp_node, node, key) {
-			if (curr->key == key) {
-				entry = curr;
-				hash_del(&curr->node);
-				break;
-			}
-		}
-		spin_unlock_bh(&camera_tbl_lock);
-		break;
-	case SYNX_GLOBAL_KEY_TBL:
-		spin_lock_bh(&global_tbl_lock);
-		hash_for_each_possible_safe(synx_global_key_tbl,
-			curr, tmp_node, node, key) {
-			if (curr->key == key) {
-				entry = curr;
-				hash_del(&curr->node);
-				break;
-			}
-		}
-		spin_unlock_bh(&global_tbl_lock);
-		break;
-	default:
-		pr_err("invalid hash table selection %d\n",
-			tbl);
-	}
-
-	return entry;
-}
-
-void synx_util_destroy_data(struct kref *kref)
-{
-	struct hash_key_data *entry =
-		container_of(kref, struct hash_key_data, refcount);
-
-	synx_util_put_object((struct synx_coredata *) entry->data);
-	kfree(entry);
 }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
@@ -253,9 +253,11 @@ static int msm_cvp_session_process_hfi(
 	}
 	pkt_type = in_pkt->pkt_data[1];
 	if (pkt_type == HFI_CMD_SESSION_CVP_SET_PERSIST_BUFFERS ||
-		pkt_type == HFI_CMD_SESSION_CVP_SET_MODEL_BUFFERS)
+		pkt_type == HFI_CMD_SESSION_CVP_SET_MODEL_BUFFERS ||
+		pkt_type == HFI_CMD_SESSION_CVP_SET_FD_CHROMA_BUFFER)
 		rc = msm_cvp_map_user_persist(inst, in_pkt, offset, buf_num);
-	else if (pkt_type == HFI_CMD_SESSION_CVP_RELEASE_PERSIST_BUFFERS)
+	else if (pkt_type == HFI_CMD_SESSION_CVP_RELEASE_PERSIST_BUFFERS ||
+		pkt_type == HFI_CMD_SESSION_CVP_RELEASE_FD_CHROMA_BUFFER)
 		rc = msm_cvp_mark_user_persist(inst, in_pkt, offset, buf_num);
 	else
 		rc = msm_cvp_map_frame(inst, in_pkt, offset, buf_num);
@@ -282,7 +284,8 @@ static int msm_cvp_session_process_hfi(
 				signal);
 			goto exit;
 		}
-		if (pkt_type == HFI_CMD_SESSION_CVP_RELEASE_PERSIST_BUFFERS)
+		if (pkt_type == HFI_CMD_SESSION_CVP_RELEASE_PERSIST_BUFFERS ||
+		pkt_type == HFI_CMD_SESSION_CVP_RELEASE_FD_CHROMA_BUFFER)
 			rc = msm_cvp_unmap_user_persist(inst, in_pkt,
 					offset, buf_num);
 
@@ -696,7 +699,6 @@ static int msm_cvp_session_process_hfi_fence(struct msm_cvp_inst *inst,
 	if (idx < 0 || pkt->size > MAX_HFI_FENCE_OFFSET) {
 		dprintk(CVP_ERR, "%s incorrect packet %d %#x\n", __func__,
 				pkt->size, pkt->packet_type);
-		rc = -EINVAL;
 		goto exit;
 	}
 
@@ -710,7 +712,6 @@ static int msm_cvp_session_process_hfi_fence(struct msm_cvp_inst *inst,
 
 	if (!is_buf_param_valid(buf_num, offset)) {
 		dprintk(CVP_ERR, "Incorrect buf num and offset in cmd\n");
-		rc = -EINVAL;
 		goto exit;
 	}
 	rc = msm_cvp_map_frame(inst, (struct cvp_kmd_hfi_packet *)pkt, offset,
@@ -719,11 +720,8 @@ static int msm_cvp_session_process_hfi_fence(struct msm_cvp_inst *inst,
 		goto exit;
 
 	rc = cvp_alloc_fence_data(&f, pkt->size);
-
-	if (rc) {
-		msm_cvp_unmap_frame(inst, pkt->client_data.kdata);
+	if (rc)
 		goto exit;
-	}
 
 	f->type = cvp_hfi_defs[idx].type;
 	f->mode = OP_NORMAL;
@@ -742,12 +740,12 @@ static int msm_cvp_session_process_hfi_fence(struct msm_cvp_inst *inst,
 		f->num_fences = kfc->num_fences;
 		f->output_index = kfc->output_index;
 	}
-	if (f->num_fences > (MAX_HFI_FENCE_SIZE / 2)) {
-		dprintk(CVP_ERR, "%s: Max number of fences exceeded! Max number supported: %d, num_fences: %d",
-			__func__, (MAX_HFI_FENCE_SIZE / 2), f->num_fences);
+
+	if (f->num_fences >= (MAX_HFI_FENCE_SIZE / 2)) {
+		dprintk(CVP_ERR, "%s: Max number of fences exceeded! Max number supported: %d",
+				__func__, (MAX_HFI_FENCE_SIZE / 2));
 		cvp_free_fence_data(f);
 		msm_cvp_unmap_frame(inst, pkt->client_data.kdata);
-		rc = -EINVAL;
 		goto exit;
 	}
 
@@ -807,7 +805,12 @@ static void aggregate_power_update(struct msm_cvp_core *core,
 	unsigned long op_fdu_max[2] = {0}, op_od_max[2] = {0};
 	unsigned long op_mpu_max[2] = {0}, op_ica_max[2] = {0};
 	unsigned long op_fw_max[2] = {0}, bw_sum[2] = {0}, op_bw_max[2] = {0};
+	core->dyn_clk.sum_fps[HFI_HW_FDU] = 0;
+	core->dyn_clk.sum_fps[HFI_HW_MPU] = 0;
+	core->dyn_clk.sum_fps[HFI_HW_OD]  = 0;
+	core->dyn_clk.sum_fps[HFI_HW_ICA] = 0;
 
+	mutex_lock(&core->lock);
 	list_for_each_entry(inst, &core->instances, list) {
 		if (inst->state == MSM_CVP_CORE_INVALID ||
 			inst->state == MSM_CVP_CORE_UNINIT ||
@@ -878,6 +881,8 @@ static void aggregate_power_update(struct msm_cvp_core *core,
 			core->dyn_clk.sum_fps[HFI_HW_ICA]);
 	}
 
+	mutex_unlock(&core->lock);
+
 	for (i = 0; i < 2; i++) {
 		fdu_sum[i] = max_3(fdu_sum[i], od_sum[i], mpu_sum[i]);
 		fdu_sum[i] = max_3(fdu_sum[i], ica_sum[i], fw_sum[i]);
@@ -942,12 +947,12 @@ static int adjust_bw_freqs(void)
 	cvp_max_rate = tbl[tbl_size - 1].clock_rate;
 	bus = &core->resources.bus_set.bus_tbl[1];
 	max_bw = bus->range[1];
-	min_bw = max_bw/10;
+	min_bw = max_bw/100;
 
 	aggregate_power_update(core, &nrt_pwr, &rt_pwr, cvp_max_rate);
-	dprintk(CVP_PROF, "PwrUpdate nrt %u %u rt %u %u\n",
-		nrt_pwr.core_sum, nrt_pwr.op_core_sum,
-		rt_pwr.core_sum, rt_pwr.op_core_sum);
+	dprintk(CVP_PROF, "PwrUpdate nrt %u %u %lld rt %u %u %lld\n",
+		nrt_pwr.core_sum, nrt_pwr.op_core_sum, nrt_pwr.bw_sum,
+		rt_pwr.core_sum, rt_pwr.op_core_sum, rt_pwr.bw_sum);
 
 	if (rt_pwr.core_sum > cvp_max_rate) {
 		dprintk(CVP_WARN, "%s clk vote out of range %lld\n",
@@ -1907,7 +1912,7 @@ int msm_cvp_session_deinit(struct msm_cvp_inst *inst)
 
 	session = (struct cvp_hal_session *)get_sessObj_from_idr(inst);
 	if (!session || session != inst->session)
-		return -EINVAL;
+		return rc;
 
 	rc = msm_cvp_comm_try_state(inst, MSM_CVP_CLOSE_DONE);
 	if (rc)

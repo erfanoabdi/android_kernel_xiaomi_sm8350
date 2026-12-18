@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
@@ -199,13 +199,10 @@ struct msm_cvp_inst *cvp_get_inst_validate(struct msm_cvp_core *core,
 	struct msm_cvp_inst *inst;
 	void *sessObj = NULL;
 
-	if (!core || !session_id) {
-		dprintk(CVP_WARN, "%s invalid input\n", __func__);
-		return NULL;
-	}
 	inst = cvp_get_inst(core, session_id);
 	if (!inst) {
-		dprintk(CVP_WARN, "%s Inst doesn't exist\n", __func__);
+		dprintk(CVP_ERR, "%s Inst doesn't exit\n",
+			__builtin_return_address(0));
 		return NULL;
 	}
 
@@ -498,7 +495,7 @@ static void handle_session_init_done(enum hal_command_response cmd, void *data)
 	}
 
 	dprintk(CVP_SESS, "%s: cvp session %#x\n", __func__,
-		hash32_ptr(inst->session));
+		inst->sess_id);
 
 	signal_session_msg_receipt(cmd, inst);
 	cvp_put_inst(inst);
@@ -671,7 +668,9 @@ static void handle_sys_error(enum hal_command_response cmd, void *data)
 
 	cur_state = core->state;
 	core->state = CVP_CORE_UNINIT;
-	dprintk(CVP_WARN, "SYS_ERROR received for core %pK\n", core);
+	dprintk(CVP_WARN, "SYS_ERROR from core %pK ssr_sess_cnt %lld\n",
+			core, core->ssr_sess_cnt);
+	core->ssr_sess_cnt = 0;
 	msm_cvp_noc_error_info(core);
 	call_hfi_op(hdev, flush_debug_queue, hdev->hfi_device_data);
 	list_for_each_entry(inst, &core->instances, list) {
@@ -768,7 +767,7 @@ static void handle_session_close(enum hal_command_response cmd, void *data)
 	cvp_put_inst(inst);
 }
 
-void cvp_handle_cmd_response(enum hal_command_response cmd, void *data)
+void cvp_handle_cmd_response(u32 cmd, void *data)
 {
 	dprintk(CVP_HFI, "Command response = %d\n", cmd);
 	switch (cmd) {
@@ -814,6 +813,8 @@ void cvp_handle_cmd_response(enum hal_command_response cmd, void *data)
 	case HAL_SESSION_DME_FRAME_CMD_DONE:
 	case HAL_SESSION_PERSIST_SET_DONE:
 	case HAL_SESSION_PERSIST_REL_DONE:
+	case HAL_SESSION_CHROMA_SET_DONE:
+	case HAL_SESSION_CHROMA_REL_DONE:
 	case HAL_SESSION_TME_CONFIG_CMD_DONE:
 	case HAL_SESSION_ODT_CONFIG_CMD_DONE:
 	case HAL_SESSION_OD_CONFIG_CMD_DONE:
@@ -1379,7 +1380,7 @@ int msm_cvp_trigger_ssr(struct msm_cvp_core *core,
 
 void msm_cvp_ssr_handler(struct work_struct *work)
 {
-	int rc;
+	int rc, max_retries = CVP_MAX_SSR_RETRIES;
 	struct msm_cvp_core *core;
 	struct cvp_hfi_device *hdev;
 
@@ -1439,7 +1440,8 @@ send_again:
 				mutex_unlock(&core->lock);
 				usleep_range(500, 1000);
 				dprintk(CVP_WARN, "Retry ssr\n");
-				goto send_again;
+				if (max_retries-- > 0)
+					goto send_again;
 			}
 			dprintk(CVP_ERR, "%s: trigger_ssr failed\n",
 				__func__);

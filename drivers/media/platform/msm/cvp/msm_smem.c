@@ -7,7 +7,6 @@
 #include <linux/dma-direction.h>
 #include <linux/iommu.h>
 #include <linux/msm_dma_iommu_mapping.h>
-#include <linux/qcom-dma-mapping.h>
 #include <linux/ion.h>
 #include <linux/msm_ion.h>
 #include <linux/slab.h>
@@ -67,7 +66,7 @@ static int msm_dma_get_device_address(struct dma_buf *dbuf, u32 align,
 		attach->dma_map_attrs |= DMA_ATTR_SKIP_CPU_SYNC;
 		if (res->sys_cache_present)
 			attach->dma_map_attrs |=
-				DMA_ATTR_SYS_CACHE_ONLY;
+				DMA_ATTR_IOMMU_USE_UPSTREAM_HINT;
 
 		table = dma_buf_map_attachment(attach, DMA_BIDIRECTIONAL);
 		if (IS_ERR_OR_NULL(table)) {
@@ -77,7 +76,11 @@ static int msm_dma_get_device_address(struct dma_buf *dbuf, u32 align,
 		}
 
 		if (table->sgl) {
-			*iova = table->sgl->dma_address;
+			if (ion_flags & ION_FLAG_CP_CAMERA) {
+				*iova = sg_phys(table->sgl);
+			} else {
+				*iova = table->sgl->dma_address;
+			}
 		} else {
 			dprintk(CVP_ERR, "sgl is NULL\n");
 			rc = -ENOMEM;
@@ -455,6 +458,8 @@ struct context_bank_info *msm_cvp_smem_get_context_bank(bool is_secure,
 		search_str = secure_pixel_cb;
 	else if (ion_flags & ION_FLAG_CP_NON_PIXEL)
 		search_str = secure_nonpixel_cb;
+	else if (ion_flags & ION_FLAG_CP_CAMERA)
+		search_str = secure_pixel_cb;
 	else
 		search_str = non_secure_cb;
 

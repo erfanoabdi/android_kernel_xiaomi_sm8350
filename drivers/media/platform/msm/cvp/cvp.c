@@ -137,6 +137,7 @@ static int msm_cvp_initialize_core(struct platform_device *pdev,
 	mutex_init(&core->clk_lock);
 	mutex_init(&core->idr_mtx);
 	idr_init(&core->sess_idr);
+
 	core->state = CVP_CORE_UNINIT;
 	for (i = SYS_MSG_INDEX(SYS_MSG_START);
 		i <= SYS_MSG_INDEX(SYS_MSG_END); i++) {

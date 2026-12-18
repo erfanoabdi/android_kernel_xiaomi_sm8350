@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2018-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2018-2021, The Linux Foundation. All rights reserved.
  * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
@@ -82,10 +82,24 @@ const struct msm_cvp_hfi_defs cvp_hfi_defs[] = {
 	},
 	{
 		.size = 0xffffffff,
+		.type = HFI_CMD_SESSION_CVP_SET_FD_CHROMA_BUFFER,
+		.buf_offset = 0,
+		.buf_num = 0,
+		.resp = HAL_SESSION_CHROMA_SET_DONE,
+	},
+	{
+		.size = 0xffffffff,
 		.type = HFI_CMD_SESSION_CVP_RELEASE_PERSIST_BUFFERS,
 		.buf_offset = 0,
 		.buf_num = 0,
 		.resp = HAL_SESSION_PERSIST_REL_DONE,
+	},
+	{
+		.size = 0xffffffff,
+		.type = HFI_CMD_SESSION_CVP_RELEASE_FD_CHROMA_BUFFER,
+		.buf_offset = 0,
+		.buf_num = 0,
+		.resp = HAL_SESSION_CHROMA_REL_DONE,
 	},
 	{
 		.size = HFI_DS_CMD_SIZE,
@@ -457,6 +471,7 @@ static int __dsp_suspend(struct iris_hfi_device *device, bool force, u32 flags)
 {
 	int rc;
 	struct cvp_hal_session *temp;
+	struct msm_cvp_inst *inst = NULL;
 
 	if (msm_cvp_dsp_disable)
 		return 0;
@@ -468,9 +483,10 @@ static int __dsp_suspend(struct iris_hfi_device *device, bool force, u32 flags)
 
 		/* don't suspend if cvp session is not paused */
 		if (!(temp->flags & SESSION_PAUSE)) {
+			inst = (struct msm_cvp_inst *)temp->session_id;
 			dprintk(CVP_DSP,
 				"%s: cvp session %x not paused\n",
-				__func__, hash32_ptr(temp));
+				__func__, inst->sess_id);
 			return -EBUSY;
 		}
 	}
@@ -959,6 +975,20 @@ static void __set_registers(struct iris_hfi_device *device)
 					reg_set->reg_tbl[i].reg,
 					reg_set->reg_tbl[i].value);
 	}
+
+	/* CVP NOC QoS Settings */
+	__write_register(device,
+			CVP_NOC_QOSGENERATOR_MAINCTL_LOW, 0x48);
+	__write_register(device,
+			CVP_NOC_DMA_MAIN_PRIORITYLUT_LOW, 0x22222222);
+	__write_register(device,
+			CVP_NOC_DMA_MAIN_PRIORITYLUT_HIGH, 0x33332222);
+	__write_register(device,
+			CVP_NOC_DMA_MAIN_URGENCY_LOW, 0x1022);
+	__write_register(device,
+			CVP_NOC_DMA_MAIN_DANGERLUT_LOW, 0x5500);
+	__write_register(device,
+			CVP_NOC_DMA_MAIN_SAFELUT_LOW, 0xffff);
 }
 
 /*
@@ -2073,7 +2103,7 @@ static int iris_hfi_core_init(void *device)
 	__sys_set_idle_indicator(device, true);
 
 	if (dev->res->pm_qos_latency_us)
-		pm_qos_add_request(&dev->qos, PM_QOS_CPU_DMA_LATENCY,
+		cpu_latency_qos_add_request(&dev->qos,
 				dev->res->pm_qos_latency_us);
 
 	mutex_unlock(&dev->lock);
@@ -2107,8 +2137,8 @@ static int iris_hfi_core_release(void *dev)
 	mutex_lock(&device->lock);
 	dprintk(CVP_WARN, "Core releasing\n");
 	if (device->res->pm_qos_latency_us &&
-		pm_qos_request_active(&device->qos))
-		pm_qos_remove_request(&device->qos);
+		cpu_latency_qos_request_active(&device->qos))
+		cpu_latency_qos_remove_request(&device->qos);
 
 	__resume(device);
 	__set_state(device, IRIS_STATE_DEINIT);
@@ -2206,14 +2236,9 @@ static void __session_clean(struct cvp_hal_session *session)
 		dprintk(CVP_WARN, "%s: invalid params\n", __func__);
 		return;
 	}
+	device = session->device;
 	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
 	inst = (struct msm_cvp_inst *) session->session_id;
-	if (!core || !inst) {
-		dprintk(CVP_WARN, "%s: invalid params\n", __func__);
-		return;
-	}
-
-	device = session->device;
 	dprintk(CVP_SESS, "deleted the session: %pK\n", session);
 	/*
 	 * session might have been removed from the device list in
@@ -2225,7 +2250,6 @@ static void __session_clean(struct cvp_hal_session *session)
 			break;
 		}
 	}
-
 	/* Remove the IDR id assigned to this session */
 	mutex_lock(&core->idr_mtx);
 	tmp = idr_remove(&core->sess_idr, inst->sess_id);
@@ -2270,11 +2294,11 @@ static int iris_hfi_session_init(void *device, void *session_id,
 	struct cvp_hfi_cmd_sys_session_init_packet pkt;
 	struct iris_hfi_device *dev;
 	struct cvp_hal_session *s;
-	struct msm_cvp_core *core = NULL;
-	struct msm_cvp_inst *inst = NULL;
+	struct msm_cvp_core *core;
+	struct msm_cvp_inst *inst;
 	int id = 0;
 
-	if (!device || !new_session || !session_id) {
+	if (!device || !new_session) {
 		dprintk(CVP_ERR, "%s - invalid input\n", __func__);
 		return -EINVAL;
 	}
@@ -2282,10 +2306,6 @@ static int iris_hfi_session_init(void *device, void *session_id,
 	dev = device;
 	core = list_first_entry(&cvp_driver->cores, struct msm_cvp_core, list);
 	inst = session_id;
-	if (!core || !inst) {
-		dprintk(CVP_WARN, "%s: invalid params\n", __func__);
-		return -EINVAL;
-	}
 	mutex_lock(&dev->lock);
 
 	s = kzalloc(sizeof(*s), GFP_KERNEL);
@@ -2299,6 +2319,7 @@ static int iris_hfi_session_init(void *device, void *session_id,
 
 	mutex_lock(&core->idr_mtx);
 	idr_preload(GFP_KERNEL);
+
 	/* Need to think if we can use core->lock or dev->lock or need a
 	 * different new lock for this?
 	 */
@@ -2311,6 +2332,7 @@ static int iris_hfi_session_init(void *device, void *session_id,
 			__func__, s, session_id);
 		goto err_session_init_fail;
 	}
+
 	dprintk(CVP_SESS,
 		"%s: inst %pK, session %pK, idr_id = 0x%x\n", __func__, session_id, s, id);
 
@@ -2319,8 +2341,10 @@ static int iris_hfi_session_init(void *device, void *session_id,
 	__set_default_sys_properties(device);
 
 	inst->sess_id = id;
+
 	if (call_hfi_pkt_op(dev, session_init, &pkt, s)) {
 		dprintk(CVP_ERR, "session_init: failed to create packet\n");
+		inst->sess_id = 0x0000DEAD;
 		goto err_session_init_fail;
 	}
 
@@ -2334,6 +2358,7 @@ static int iris_hfi_session_init(void *device, void *session_id,
 err_session_init_fail:
 	if (s)
 		__session_clean(s);
+	inst->sess_id = 0;
 	*new_session = NULL;
 	mutex_unlock(&dev->lock);
 	return -EINVAL;
@@ -2896,6 +2921,7 @@ static struct cvp_hal_session *__get_session(struct iris_hfi_device *device,
 {
 	struct cvp_hal_session *temp = NULL;
 	struct msm_cvp_inst *inst = NULL;
+
 	list_for_each_entry(temp, &device->sess_head, list) {
 		inst = (struct msm_cvp_inst *)temp->session_id;
 		if (session_id == inst->sess_id)
@@ -2974,6 +3000,8 @@ static void **get_session_id(struct msm_cvp_cb_info *info)
 	case HAL_SESSION_FD_FRAME_CMD_DONE:
 	case HAL_SESSION_PERSIST_SET_DONE:
 	case HAL_SESSION_PERSIST_REL_DONE:
+	case HAL_SESSION_CHROMA_SET_DONE:
+	case HAL_SESSION_CHROMA_REL_DONE:
 	case HAL_SESSION_FD_CONFIG_CMD_DONE:
 	case HAL_SESSION_MODEL_BUF_CMD_DONE:
 	case HAL_SESSION_PROPERTY_INFO:
@@ -3074,6 +3102,7 @@ static int __response_handler(struct iris_hfi_device *device)
 
 		/* Process the packet types that we're interested in */
 		process_system_msg(info, device, raw_packet);
+
 		/* This session_id is a double pointer to the idr_id of session */
 		session_id = get_session_id(info);
 		/*
@@ -4123,8 +4152,8 @@ static inline int __suspend(struct iris_hfi_device *device)
 	dprintk(CVP_PWR, "Entering suspend\n");
 
 	if (device->res->pm_qos_latency_us &&
-		pm_qos_request_active(&device->qos))
-		pm_qos_remove_request(&device->qos);
+		cpu_latency_qos_request_active(&device->qos))
+		cpu_latency_qos_remove_request(&device->qos);
 
 	rc = __tzbsp_set_cvp_state(TZ_SUBSYS_STATE_SUSPEND);
 	if (rc) {
@@ -4297,7 +4326,7 @@ static inline int __resume(struct iris_hfi_device *device)
 	__set_threshold_registers(device);
 
 	if (device->res->pm_qos_latency_us)
-		pm_qos_add_request(&device->qos, PM_QOS_CPU_DMA_LATENCY,
+		cpu_latency_qos_add_request(&device->qos,
 				device->res->pm_qos_latency_us);
 
 	__sys_set_debug(device, msm_cvp_fw_debug);

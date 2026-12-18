@@ -267,19 +267,14 @@ int cvp_create_pkt_cmd_session_cmd(struct cvp_hal_session_cmd_pkt *pkt,
 			int pkt_type, struct cvp_hal_session *session)
 {
 	int rc = 0;
-	struct msm_cvp_inst *inst = NULL;
+	struct msm_cvp_inst *inst = session->session_id;
 
-	if (!pkt || !session)
-		return -EINVAL;
-
-	inst = session->session_id;
-
-	if (!inst)
+	if (!pkt)
 		return -EINVAL;
 
 	pkt->size = sizeof(struct cvp_hal_session_cmd_pkt);
 	pkt->packet_type = pkt_type;
-	pkt->session_id =  inst->sess_id;
+	pkt->session_id = inst->sess_id;
 
 	return rc;
 }
@@ -310,15 +305,11 @@ int cvp_create_pkt_cmd_session_set_buffers(
 		u32 iova,
 		u32 size)
 {
-	struct cvp_hfi_cmd_session_set_buffers_packet *pkt = NULL;
-	struct msm_cvp_inst *inst = NULL;
 	int rc = 0;
-	if (!cmd || !session)
-		return -EINVAL;
+	struct cvp_hfi_cmd_session_set_buffers_packet *pkt;
+	struct msm_cvp_inst *inst = session->session_id;
 
-	inst = session->session_id;
-
-	if (!inst)
+	if (!cmd || !session || !inst)
 		return -EINVAL;
 
 	pkt = (struct cvp_hfi_cmd_session_set_buffers_packet *)cmd;
@@ -335,16 +326,12 @@ int cvp_create_pkt_cmd_session_release_buffers(
 		void *cmd,
 		struct cvp_hal_session *session)
 {
-	struct cvp_session_release_buffers_packet *pkt = NULL;
-	struct msm_cvp_inst *inst = NULL;
+	struct cvp_session_release_buffers_packet *pkt;
+	struct msm_cvp_inst *inst = session->session_id;
 
-	if (!cmd || !session)
+	if (!cmd || !session || !inst)
 		return -EINVAL;
 
-	inst = session->session_id;
-
-	if (!inst)
-		return -EINVAL;
 	pkt = (struct cvp_session_release_buffers_packet *)cmd;
 	pkt->packet_type = HFI_CMD_SESSION_CVP_RELEASE_BUFFERS;
 	pkt->session_id = inst->sess_id;
@@ -362,17 +349,13 @@ int cvp_create_pkt_cmd_session_send(
 		struct cvp_kmd_hfi_packet *in_pkt)
 {
 	int def_idx;
-	struct cvp_hal_session_cmd_pkt *ptr = NULL;
-	struct msm_cvp_inst *inst = NULL;
+	struct cvp_hal_session_cmd_pkt *ptr =
+		(struct cvp_hal_session_cmd_pkt *)in_pkt;
+	struct msm_cvp_inst *inst = session->session_id;
 
 	if (!out_pkt || !in_pkt || !session)
 		return -EINVAL;
 
-	ptr = (struct cvp_hal_session_cmd_pkt *)in_pkt;
-
-	inst = session->session_id;
-	if (!inst || !ptr)
-		return -EINVAL;
 	if (ptr->size > MAX_HFI_PKT_SIZE * sizeof(unsigned int))
 		goto error_hfi_packet;
 
