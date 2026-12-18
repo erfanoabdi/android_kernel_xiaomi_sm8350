@@ -505,28 +505,44 @@
 		method = "smc";
 	};
 
+	slimbam: bamdma@3a84000 {
+		compatible = "qcom,bam-v1.7.0";
+		qcom,controlled-remotely;
+		reg = <0x3a84000 0x22000>;
+		reg-names = "bam";
+		num-channels = <31>;
+		interrupts = <GIC_SPI 164 IRQ_TYPE_LEVEL_HIGH>;
+		#dma-cells = <1>;
+		qcom,ee = <1>;
+		qcom,num-ees = <2>;
+	};
+
 	slim_aud: slim@3ac0000 {
-		cell-index = <1>;
-		compatible = "qcom,slim-ngd";
-		reg = <0x3ac0000 0x2c000>,
-			<0x3a84000 0x22000>;
-		reg-names = "slimbus_physical", "slimbus_bam_physical";
-		interrupts = <GIC_SPI 163 IRQ_TYPE_LEVEL_HIGH>,
-				<GIC_SPI 164 IRQ_TYPE_LEVEL_HIGH>;
-		interrupt-names = "slimbus_irq", "slimbus_bam_irq";
+		compatible = "qcom,slim-ngd-v2.1.0";
+		reg = <0x3ac0000 0x2c000>;
+		reg-names = "ctrl";
+		interrupts = <GIC_SPI 163 IRQ_TYPE_LEVEL_HIGH>;
 		qcom,apps-ch-pipes = <0x0>;
 		qcom,ea-pc = <0x3d0>;
+		dmas = <&slimbam 3>, <&slimbam 4>;
+		dma-names = "rx", "tx";
 		iommus = <&apps_smmu 0x2026 0x0>;
 		qcom,iommu-dma-addr-pool = <0x40000000 0xc0000000>;
 		qcom,iommu-dma = "fastmap";
+		#address-cells = <1>;
+		#size-cells = <0>;
 		status = "ok";
 
-		/* Slimbus Slave DT for QCA6490 */
-		btfmslim_codec: qca6490 {
-			compatible = "qcom,btfmslim_slave";
-			elemental-addr = [00 01 21 02 17 02];
-			qcom,btfm-slim-ifd = "btfmslim_slave_ifd";
-			qcom,btfm-slim-ifd-elemental-addr = [00 00 21 02 17 02];
+		ngd@1 {
+			reg = <1>;
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			/* QCA6490 BT slimbus PGD; IFD is created by btfm_slim */
+			btfmslim_codec: btfmslim-driver {
+				compatible = "slim217,221";
+				reg = <1 0>;
+			};
 		};
 	};
 
