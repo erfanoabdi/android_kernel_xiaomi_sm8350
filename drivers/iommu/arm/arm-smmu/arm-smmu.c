@@ -3442,15 +3442,21 @@ static int arm_smmu_handoff_cbs(struct arm_smmu_device *smmu)
 	struct arm_smmu_smr	*handoff_smrs;
 	int num_handoff_smrs;
 	const __be32 *cell;
+	/*
+	 * With qcom,skip-init the bootloader's stream mapping stays live, so
+	 * import every valid SMR (as msm-5.4 did), not only those listed in
+	 * qcom,handoff-smrs: otherwise new masters get SMRs that conflict with
+	 * live ones.
+	 */
+	bool scan_all = smmu->options & ARM_SMMU_OPT_SKIP_INIT;
 
 	cell = of_get_property(smmu->dev->of_node, "qcom,handoff-smrs", NULL);
-	if (!cell)
+	num_handoff_smrs = cell ? of_property_count_elems_of_size(smmu->dev->of_node,
+					"qcom,handoff-smrs", sizeof(u32) * 2) : 0;
+	if (!scan_all && num_handoff_smrs <= 0)
 		return 0;
-
-	num_handoff_smrs = of_property_count_elems_of_size(smmu->dev->of_node,
-					"qcom,handoff-smrs", sizeof(u32) * 2);
 	if (num_handoff_smrs < 0)
-		return 0;
+		num_handoff_smrs = 0;
 
 	handoff_smrs = kcalloc(num_handoff_smrs, sizeof(*handoff_smrs),
 			       GFP_KERNEL);
@@ -3493,13 +3499,14 @@ static int arm_smmu_handoff_cbs(struct arm_smmu_device *smmu)
 			smrs.state = SMR_PROGRAMMED;
 		}
 
-		for (index = 0; index < num_handoff_smrs; index++) {
+		for (index = 0; scan_all || index < num_handoff_smrs; index++) {
 
-			if (!handoff_smrs[index].valid)
+			if (!scan_all && !handoff_smrs[index].valid)
 				continue;
 
-			if ((handoff_smrs[index].mask & smrs.mask) == handoff_smrs[index].mask &&
-			    !((handoff_smrs[index].id ^ smrs.id) & ~smrs.mask)) {
+			if (scan_all ||
+			    ((handoff_smrs[index].mask & smrs.mask) == handoff_smrs[index].mask &&
+			     !((handoff_smrs[index].id ^ smrs.id) & ~smrs.mask))) {
 
 				dev_dbg(smmu->dev,
 					"handoff-smrs match idx %d, id, 0x%x, mask 0x%x\n",
@@ -3515,9 +3522,13 @@ static int arm_smmu_handoff_cbs(struct arm_smmu_device *smmu)
 				smmu->s2crs[i].privcfg = FIELD_GET(ARM_SMMU_S2CR_PRIVCFG, s2cr);
 				smmu->s2crs[i].cbndx = FIELD_GET(ARM_SMMU_S2CR_CBNDX, s2cr);
 
-				smmu->s2crs[i].pinned = true;
-				bitmap_set(smmu->context_map, smmu->s2crs[i].cbndx, 1);
-				handoff_smrs[index].valid = false;
+				/* scanned bypass/fault entries are only reserved, not pinned */
+				if (!scan_all || smmu->s2crs[i].type == S2CR_TYPE_TRANS) {
+					smmu->s2crs[i].pinned = true;
+					bitmap_set(smmu->context_map, smmu->s2crs[i].cbndx, 1);
+				}
+				if (!scan_all)
+					handoff_smrs[index].valid = false;
 
 				break;
 
