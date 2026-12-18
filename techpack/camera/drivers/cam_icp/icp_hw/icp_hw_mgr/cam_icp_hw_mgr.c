@@ -1107,6 +1107,11 @@ static bool cam_icp_update_bw_v2(struct cam_icp_hw_mgr *hw_mgr,
 	 * voting of bandwidth
 	 */
 
+	if (clk_info->num_paths > CAM_ICP_MAX_PER_PATH_VOTES)
+		clk_info->num_paths = CAM_ICP_MAX_PER_PATH_VOTES;
+	if (ctx_data->clk_info.num_paths > CAM_ICP_MAX_PER_PATH_VOTES)
+		ctx_data->clk_info.num_paths = CAM_ICP_MAX_PER_PATH_VOTES;
+
 	for (i = 0; i < clk_info->num_paths; i++)
 		CAM_DBG(CAM_PERF, "clk_info camnoc = %lld busy = %d",
 			clk_info->axi_path[i].camnoc_bw, busy);
@@ -1247,6 +1252,8 @@ static bool cam_icp_update_bw_v2(struct cam_icp_hw_mgr *hw_mgr,
 
 	if (hw_mgr_clk_info->num_paths < ctx_data->clk_info.num_paths)
 		hw_mgr_clk_info->num_paths = ctx_data->clk_info.num_paths;
+	if (hw_mgr_clk_info->num_paths > CAM_ICP_MAX_PER_PATH_VOTES)
+		hw_mgr_clk_info->num_paths = CAM_ICP_MAX_PER_PATH_VOTES;
 
 	return true;
 }
@@ -1415,7 +1422,7 @@ static bool cam_icp_check_bw_update(struct cam_icp_hw_mgr *hw_mgr,
 		bw_updated = cam_icp_update_bw_v2(hw_mgr, ctx_data,
 			hw_mgr_clk_info, clk_info_v2, busy);
 
-		for (i = 0; i < hw_mgr_clk_info->num_paths; i++) {
+		for (i = 0; i < hw_mgr_clk_info->num_paths && i < CAM_ICP_MAX_PER_PATH_VOTES; i++) {
 			CAM_DBG(CAM_PERF,
 				"Final path_type: %s, transac_type: %s, camnoc_bw = %lld mnoc_ab_bw = %lld, mnoc_ib_bw = %lld, device: %s",
 				cam_cpas_axi_util_path_type_to_string(

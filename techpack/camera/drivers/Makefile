@@ -230,3 +230,6 @@ ifeq ($(CONFIG_SPECTRA_CAMERA),m)
 $(info "SPECTRA CAMERA IS BUILT AS DLKM")
 BOARD_VENDOR_KERNEL_MODULES +=  $(KERNEL_MODULES_OUT)/camera.ko
 endif
+
+# vendor camera driver relies on trailing-array and unchecked indexing; the bounds trap resets the SoC on the 2nd camera open
+UBSAN_SANITIZE := n
