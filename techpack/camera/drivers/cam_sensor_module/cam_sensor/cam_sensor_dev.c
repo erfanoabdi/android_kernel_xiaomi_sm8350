@@ -28,13 +28,41 @@ static int cam_sensor_subdev_close_internal(struct v4l2_subdev *sd,
 	return 0;
 }
 
+static int cam_sensor_subdev_open(struct v4l2_subdev *sd,
+	struct v4l2_subdev_fh *fh)
+{
+	struct cam_sensor_ctrl_t *s_ctrl = v4l2_get_subdevdata(sd);
+
+	if (!s_ctrl)
+		return -EINVAL;
+
+	mutex_lock(&s_ctrl->cam_sensor_mutex);
+	s_ctrl->open_cnt++;
+	mutex_unlock(&s_ctrl->cam_sensor_mutex);
+	return 0;
+}
+
 static int cam_sensor_subdev_close(struct v4l2_subdev *sd,
 	struct v4l2_subdev_fh *fh)
 {
+	struct cam_sensor_ctrl_t *s_ctrl = v4l2_get_subdevdata(sd);
 	bool crm_active = cam_req_mgr_is_open(CAM_SENSOR);
 
+	if (s_ctrl) {
+		/*
+		 * Only the last close tears down the probed slot: a short-lived
+		 * opener (gst-plugin-scan, udev v4l_id) must not undo the probe
+		 * done by the camera provider that still holds the node.
+		 */
+		mutex_lock(&s_ctrl->cam_sensor_mutex);
+		if (s_ctrl->open_cnt > 0)
+			s_ctrl->open_cnt--;
+		crm_active = crm_active || s_ctrl->open_cnt;
+		mutex_unlock(&s_ctrl->cam_sensor_mutex);
+	}
+
 	if (crm_active) {
-		CAM_DBG(CAM_SENSOR, "CRM is ACTIVE, close should be from CRM");
+		CAM_DBG(CAM_SENSOR, "CRM is ACTIVE or node still open, skip close");
 		return 0;
 	}
 
@@ -124,6 +152,7 @@ static struct v4l2_subdev_ops cam_sensor_subdev_ops = {
 };
 
 static const struct v4l2_subdev_internal_ops cam_sensor_internal_ops = {
+	.open = cam_sensor_subdev_open,
 	.close = cam_sensor_subdev_close,
 };
 

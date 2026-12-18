@@ -97,6 +97,7 @@ struct cam_sensor_ctrl_t {
 	struct camera_io_master io_master_info;
 	enum cam_sensor_state_t sensor_state;
 	uint8_t is_probe_succeed;
+	unsigned int open_cnt;
 	uint32_t id;
 	struct device_node *of_node;
 	struct cam_subdev v4l2_dev_str;
