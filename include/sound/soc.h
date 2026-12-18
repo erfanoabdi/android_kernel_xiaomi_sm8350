@@ -718,6 +718,7 @@ struct snd_soc_pcm_stream {
 	unsigned int channels_min;	/* min channels */
 	unsigned int channels_max;	/* max channels */
 	unsigned int sig_bits;		/* number of bits of content */
+	const char *aif_name;		/* DAPM AIF widget name (msm-5.4 DAIs) */
 };
 
 /* SoC audio ops */
@@ -746,6 +747,9 @@ struct snd_soc_dai_link_component {
 	struct device_node *of_node;
 	const char *dai_name;
 };
+
+/* snd_soc_dai_link.no_host_mode values */
+#define SND_SOC_DAI_LINK_NO_HOST		0x1
 
 struct snd_soc_dai_link {
 	/* config - must be set by machine driver */
@@ -826,6 +830,9 @@ struct snd_soc_dai_link {
 
 	/* This DAI link can route to other DAI links at runtime (Frontend)*/
 	unsigned int dynamic:1;
+
+	/* No host IO: PCM data never passes through the CPU (hostless link) */
+	unsigned int no_host_mode:2;
 
 	/* DPCM capture and Playback support */
 	unsigned int dpcm_capture:1;
