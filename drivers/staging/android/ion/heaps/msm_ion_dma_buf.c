@@ -177,10 +177,12 @@ static struct sg_table
 	      !(map_attrs & DMA_ATTR_FORCE_NON_COHERENT)) ||
 	     (map_attrs & DMA_ATTR_FORCE_COHERENT)) &&
 	    !(buffer->flags & ION_FLAG_CACHED)) {
-		pr_warn_ratelimited("dev:%s Cannot DMA map uncached buffer as IO-coherent attrs:0x%lx\n",
-				    dev_name(attachment->dev), map_attrs);
-		mutex_unlock(&buffer->lock);
-		return ERR_PTR(-EINVAL);
+		/*
+		 * Uncached buffer on a coherent-looking device (the SDE SMMU CB on
+		 * 5.10): map it non-coherent instead of failing the framebuffer
+		 * import, which left the display black.
+		 */
+		map_attrs |= DMA_ATTR_FORCE_NON_COHERENT | DMA_ATTR_SKIP_CPU_SYNC;
 	}
 
 	if (map_attrs & DMA_ATTR_SKIP_CPU_SYNC)
