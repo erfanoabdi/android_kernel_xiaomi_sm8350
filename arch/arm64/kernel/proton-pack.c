@@ -946,6 +946,14 @@ static bool is_spectre_bhb_fw_affected(int scope)
 	if (scope != SCOPE_LOCAL_CPU)
 		return system_affected;
 
+	/*
+	 * haydn (SM8350): the ARCH_FEATURES(WORKAROUND_3) SMC resets the SoC at
+	 * CPU bring-up on this firmware. Without the mitigation compiled in there
+	 * is nothing to ask the firmware for.
+	 */
+	if (!IS_ENABLED(CONFIG_MITIGATE_SPECTRE_BRANCH_HISTORY))
+		return false;
+
 	fw_state = spectre_bhb_get_cpu_fw_mitigation_state();
 	if (cpu_in_list || (has_smccc && fw_state == SPECTRE_MITIGATED)) {
 		system_affected = true;
