@@ -126,6 +126,7 @@ static struct arm_smmu_option_prop arm_smmu_options[] = {
 	{ ARM_SMMU_OPT_3LVL_TABLES, "qcom,use-3-lvl-tables" },
 	{ ARM_SMMU_OPT_NO_ASID_RETENTION, "qcom,no-asid-retention" },
 	{ ARM_SMMU_OPT_DISABLE_ATOS, "qcom,disable-atos" },
+	{ ARM_SMMU_OPT_SKIP_INIT, "qcom,skip-init" },
 	{ ARM_SMMU_OPT_CONTEXT_FAULT_RETRY, "qcom,context-fault-retry" },
 	{ 0, NULL},
 };
@@ -3361,13 +3362,20 @@ static void arm_smmu_device_reset(struct arm_smmu_device *smmu)
 	 * Reset stream mapping groups: Initial values mark all SMRn as
 	 * invalid and all S2CRn as bypass unless overridden.
 	 */
-	for (i = 0; i < smmu->num_mapping_groups; ++i)
-		arm_smmu_write_sme(smmu, i);
+	/*
+	 * qcom,skip-init (as in msm-5.4): the stream mapping and context banks
+	 * were set up by the bootloader and hypervisor and are in use (display
+	 * splash, UFS); resetting them stalls the bus.
+	 */
+	if (!(smmu->options & ARM_SMMU_OPT_SKIP_INIT)) {
+		for (i = 0; i < smmu->num_mapping_groups; ++i)
+			arm_smmu_write_sme(smmu, i);
 
-	/* Make sure all context banks are disabled and clear CB_FSR  */
-	for (i = 0; i < smmu->num_context_banks; ++i) {
-		arm_smmu_write_context_bank(smmu, i);
-		arm_smmu_cb_write(smmu, i, ARM_SMMU_CB_FSR, ARM_SMMU_FSR_FAULT);
+		/* Make sure all context banks are disabled and clear CB_FSR  */
+		for (i = 0; i < smmu->num_context_banks; ++i) {
+			arm_smmu_write_context_bank(smmu, i);
+			arm_smmu_cb_write(smmu, i, ARM_SMMU_CB_FSR, ARM_SMMU_FSR_FAULT);
+		}
 	}
 
 	/* Invalidate the TLB, just in case */
@@ -3442,15 +3450,21 @@ static int arm_smmu_handoff_cbs(struct arm_smmu_device *smmu)
 	struct arm_smmu_smr	*handoff_smrs;
 	int num_handoff_smrs;
 	const __be32 *cell;
+	/*
+	 * With qcom,skip-init the bootloader's stream mapping stays live, so
+	 * import every valid SMR (as msm-5.4 did), not only those listed in
+	 * qcom,handoff-smrs: otherwise new masters get SMRs that conflict with
+	 * live ones.
+	 */
+	bool scan_all = smmu->options & ARM_SMMU_OPT_SKIP_INIT;
 
 	cell = of_get_property(smmu->dev->of_node, "qcom,handoff-smrs", NULL);
-	if (!cell)
+	num_handoff_smrs = cell ? of_property_count_elems_of_size(smmu->dev->of_node,
+					"qcom,handoff-smrs", sizeof(u32) * 2) : 0;
+	if (!scan_all && num_handoff_smrs <= 0)
 		return 0;
-
-	num_handoff_smrs = of_property_count_elems_of_size(smmu->dev->of_node,
-					"qcom,handoff-smrs", sizeof(u32) * 2);
 	if (num_handoff_smrs < 0)
-		return 0;
+		num_handoff_smrs = 0;
 
 	handoff_smrs = kcalloc(num_handoff_smrs, sizeof(*handoff_smrs),
 			       GFP_KERNEL);
@@ -3493,13 +3507,14 @@ static int arm_smmu_handoff_cbs(struct arm_smmu_device *smmu)
 			smrs.state = SMR_PROGRAMMED;
 		}
 
-		for (index = 0; index < num_handoff_smrs; index++) {
+		for (index = 0; scan_all || index < num_handoff_smrs; index++) {
 
-			if (!handoff_smrs[index].valid)
+			if (!scan_all && !handoff_smrs[index].valid)
 				continue;
 
-			if ((handoff_smrs[index].mask & smrs.mask) == handoff_smrs[index].mask &&
-			    !((handoff_smrs[index].id ^ smrs.id) & ~smrs.mask)) {
+			if (scan_all ||
+			    ((handoff_smrs[index].mask & smrs.mask) == handoff_smrs[index].mask &&
+			     !((handoff_smrs[index].id ^ smrs.id) & ~smrs.mask))) {
 
 				dev_dbg(smmu->dev,
 					"handoff-smrs match idx %d, id, 0x%x, mask 0x%x\n",
@@ -3515,9 +3530,13 @@ static int arm_smmu_handoff_cbs(struct arm_smmu_device *smmu)
 				smmu->s2crs[i].privcfg = FIELD_GET(ARM_SMMU_S2CR_PRIVCFG, s2cr);
 				smmu->s2crs[i].cbndx = FIELD_GET(ARM_SMMU_S2CR_CBNDX, s2cr);
 
-				smmu->s2crs[i].pinned = true;
-				bitmap_set(smmu->context_map, smmu->s2crs[i].cbndx, 1);
-				handoff_smrs[index].valid = false;
+				/* scanned bypass/fault entries are only reserved, not pinned */
+				if (!scan_all || smmu->s2crs[i].type == S2CR_TYPE_TRANS) {
+					smmu->s2crs[i].pinned = true;
+					bitmap_set(smmu->context_map, smmu->s2crs[i].cbndx, 1);
+				}
+				if (!scan_all)
+					handoff_smrs[index].valid = false;
 
 				break;
 
@@ -4140,7 +4159,9 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, smmu);
 	arm_smmu_device_reset(smmu);
-	arm_smmu_test_smr_masks(smmu);
+	/* The probe write goes to an SMR the hypervisor may own; keep the full masks. */
+	if (!(smmu->options & ARM_SMMU_OPT_SKIP_INIT))
+		arm_smmu_test_smr_masks(smmu);
 	arm_smmu_interrupt_selftest(smmu);
 
 	/*

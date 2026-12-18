@@ -115,7 +115,9 @@ int ufs_qcom_ice_init(struct ufs_qcom_host *host)
 		goto disable;
 	}
 
-	if (!qcom_scm_ice_available()) {
+	/* The register-based HWKM programs keys itself, no ICE SCM calls */
+	if (!IS_ENABLED(CONFIG_QTI_HW_KEY_MANAGER_V1) &&
+	    !qcom_scm_ice_available()) {
 		dev_warn(dev, "ICE SCM interface not found\n");
 		goto disable;
 	}

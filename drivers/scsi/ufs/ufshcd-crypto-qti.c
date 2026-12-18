@@ -102,6 +102,15 @@ static int ufshcd_crypto_qti_keyslot_evict(struct blk_keyslot_manager *ksm,
 	struct ufs_qcom_host *host = ufshcd_get_variant(hba);
 	struct ice_mmio_data mmio_data;
 
+	/*
+	 * ufshcd_init_crypto() evicts every slot at probe with no key. msm-5.4
+	 * cleared them through the UFS config registers and never touched the
+	 * HWKM before its init sequence; poking it here resets the device.
+	 * Nothing is programmed yet, so there is nothing to evict.
+	 */
+	if (!key)
+		return 0;
+
 	if (host->reset_in_progress) {
 		pr_err("UFS host reset in progress, state = 0x%x\n",
 				hba->ufshcd_state);
