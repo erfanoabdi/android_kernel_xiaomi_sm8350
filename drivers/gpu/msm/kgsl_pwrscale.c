@@ -806,6 +806,14 @@ int kgsl_pwrscale_init(struct kgsl_device *device, struct platform_device *pdev,
 	pwrscale->next_governor_call = ktime_add_us(ktime_get(),
 			KGSL_GOVERNOR_CALL_INTERVAL);
 
+	/*
+	 * Keep devfreq quiet until the GPU first boots: kgsl_pwrscale_wake()
+	 * resumes it. Otherwise it polls get_dev_status/target every ~20ms
+	 * and fails with -EPROTO (devfreq_enabled still false). 5.4 had no such gate.
+	 */
+	devfreq_suspend_device(pwrscale->devfreqptr);
+	devfreq_suspend_device(pwrscale->bus_devfreq);
+
 	return 0;
 }
 
