@@ -1337,6 +1337,7 @@ static int pil_tz_generic_probe(struct platform_device *pdev)
 	struct resource *res;
 	u32 proxy_timeout, rmb_gp_reg_val, err_status_spare_val;
 	int len, rc;
+	bool signal_aop;
 	char md_node[20];
 
 	/* Do not probe the generic PIL driver yet if the SCM BW driver
@@ -1515,21 +1516,7 @@ static int pil_tz_generic_probe(struct platform_device *pdev)
 		mask_scsr_irqs(d);
 	}
 
-	d->desc.signal_aop = of_property_read_bool(pdev->dev.of_node,
-						"qcom,signal-aop");
-	if (d->desc.signal_aop) {
-		d->desc.cl.dev = &pdev->dev;
-		d->desc.cl.tx_block = true;
-		d->desc.cl.tx_tout = 1000;
-		d->desc.cl.knows_txdone = false;
-		d->desc.mbox = mbox_request_channel(&d->desc.cl, 0);
-		if (IS_ERR(d->desc.mbox)) {
-			rc = PTR_ERR(d->desc.mbox);
-			dev_err(&pdev->dev, "Failed to get mailbox channel %pK %d\n",
-				d->desc.mbox, rc);
-			goto err_ramdump;
-		}
-	}
+	signal_aop = of_property_read_bool(pdev->dev.of_node, "qcom,signal-aop");
 
 	d->ramdump_dev = create_ramdump_device(d->subsys_desc.name,
 								&pdev->dev);
@@ -1558,6 +1545,26 @@ static int pil_tz_generic_probe(struct platform_device *pdev)
 	if (rc) {
 		subsys_unregister(d->subsys);
 		goto err_subsys;
+	}
+
+	/*
+	 * Last, once nothing can defer the probe any more: a QMP mailbox channel is
+	 * never given back, so requesting it on every deferred retry exhausts the pool.
+	 */
+	if (signal_aop) {
+		d->desc.cl.dev = &pdev->dev;
+		d->desc.cl.tx_block = true;
+		d->desc.cl.tx_tout = 1000;
+		d->desc.cl.knows_txdone = false;
+		d->desc.mbox = mbox_request_channel(&d->desc.cl, 0);
+		if (IS_ERR(d->desc.mbox)) {
+			rc = PTR_ERR(d->desc.mbox);
+			dev_err(&pdev->dev, "Failed to get mailbox channel %pK %d\n",
+				d->desc.mbox, rc);
+			subsys_unregister(d->subsys);
+			goto err_subsys;
+		}
+		d->desc.signal_aop = true;
 	}
 
 	return 0;
