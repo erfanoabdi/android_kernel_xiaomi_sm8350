@@ -1378,7 +1378,8 @@ int kgsl_drawobj_cmd_add_cmdlist(struct kgsl_device *device,
 		return ret;
 
 	for (i = 0; i < count; i++) {
-		if (copy_struct_from_user(&obj, sizeof(obj), ptr, size))
+		/* userspace may pass a larger element size than ours */
+		if (copy_from_user(&obj, ptr, min_t(unsigned int, sizeof(obj), size)))
 			return -EFAULT;
 
 		/* Sanity check the flags */
@@ -1417,7 +1418,8 @@ int kgsl_drawobj_cmd_add_memlist(struct kgsl_device *device,
 		return ret;
 
 	for (i = 0; i < count; i++) {
-		if (copy_struct_from_user(&obj, sizeof(obj), ptr, size))
+		/* userspace may pass a larger element size than ours */
+		if (copy_from_user(&obj, ptr, min_t(unsigned int, sizeof(obj), size)))
 			return -EFAULT;
 
 		if (!(obj.flags & KGSL_OBJLIST_MEMOBJ)) {
@@ -1495,7 +1497,8 @@ int kgsl_drawobj_sync_add_synclist(struct kgsl_device *device,
 		return -ENOMEM;
 
 	for (i = 0; i < count; i++) {
-		if (copy_struct_from_user(&syncpoint, sizeof(syncpoint), ptr, size))
+		/* userspace may pass a larger element size than ours */
+		if (copy_from_user(&syncpoint, ptr, min_t(unsigned int, sizeof(syncpoint), size)))
 			return -EFAULT;
 
 		sync.type = syncpoint.type;
