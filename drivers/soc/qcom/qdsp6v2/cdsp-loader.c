@@ -13,6 +13,7 @@
 #include <linux/of_device.h>
 #include <linux/sysfs.h>
 #include <linux/remoteproc.h>
+#include <soc/qcom/subsystem_restart.h>
 
 #define BOOT_CMD 1
 #define IMAGE_UNLOAD_CMD 0
@@ -26,6 +27,7 @@ static ssize_t cdsp_boot_store(struct kobject *kobj,
 
 struct cdsp_loader_private {
 	void *pil_h;
+	bool legacy;
 	struct kobject *boot_cdsp_obj;
 	struct attribute_group *attr_group;
 };
@@ -79,10 +81,17 @@ static int cdsp_loader_do(struct platform_device *pdev)
 			sz = of_property_read_u32(pdev->dev.of_node, "qcom,rproc-handle",
 					&rproc_phandle);
 			if (sz) {
-				pr_err("%s: of_property_read failed, returned value %d\n",
-						__func__, sz);
-				dev_err(&pdev->dev, "error reading rproc phandle\n");
-				goto fail;
+				/* SoCs without a CDSP remoteproc (lahaina) boot it through the subsystem framework */
+				priv->pil_h = subsystem_get(img_name);
+				if (IS_ERR_OR_NULL(priv->pil_h)) {
+					rc = priv->pil_h ? PTR_ERR(priv->pil_h) : -ENODEV;
+					priv->pil_h = NULL;
+					dev_err(&pdev->dev, "subsystem_get(%s) failed %d\n", img_name, rc);
+					goto fail;
+				}
+				priv->legacy = true;
+				cdsp_state = CDSP_SUBSYS_LOADED;
+				return 0;
 			}
 
 			priv->pil_h = rproc_get_by_phandle(rproc_phandle);
@@ -154,7 +163,10 @@ static void cdsp_loader_unload(struct platform_device *pdev)
 
 	if (priv->pil_h && cdsp_state == CDSP_SUBSYS_LOADED) {
 		dev_dbg(&pdev->dev, "%s: calling subsystem_put\n", __func__);
-		rproc_shutdown(priv->pil_h);
+		if (priv->legacy)
+			subsystem_put(priv->pil_h);
+		else
+			rproc_shutdown(priv->pil_h);
 		priv->pil_h = NULL;
 		cdsp_state = CDSP_SUBSYS_DOWN;
 	}
@@ -228,7 +240,10 @@ static int cdsp_loader_remove(struct platform_device *pdev)
 		return 0;
 
 	if (priv->pil_h) {
-		rproc_shutdown(priv->pil_h);
+		if (priv->legacy)
+			subsystem_put(priv->pil_h);
+		else
+			rproc_shutdown(priv->pil_h);
 		priv->pil_h = NULL;
 		cdsp_state = CDSP_SUBSYS_DOWN;
 	}
@@ -251,16 +266,13 @@ static int cdsp_loader_probe(struct platform_device *pdev)
 	int ret = 0;
 
 	prop = of_find_property(pdev->dev.of_node, "qcom,rproc-handle", &size);
-	if (!prop) {
-		dev_err(&pdev->dev, "%s: error reading rproc phandle\n", __func__);
-		return -ENOPARAM;
-	}
-
-	rproc_phandle = be32_to_cpup(prop->value);
-	cdsp = rproc_get_by_phandle(rproc_phandle);
-	if (!cdsp) {
-		dev_err(&pdev->dev, "%s: rproc not found\n", __func__);
-		return -EPROBE_DEFER;
+	if (prop) {
+		rproc_phandle = be32_to_cpup(prop->value);
+		cdsp = rproc_get_by_phandle(rproc_phandle);
+		if (!cdsp) {
+			dev_err(&pdev->dev, "%s: rproc not found\n", __func__);
+			return -EPROBE_DEFER;
+		}
 	}
 
 	ret = cdsp_loader_init_sysfs(pdev);
