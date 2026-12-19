@@ -200,8 +200,14 @@ void ion_buffer_prep_noncached(struct ion_buffer *buffer)
 
 	table = buffer->sg_table;
 
+	/*
+	 * arch_dma_prep_coherent() is not in the GKI KMI. Only ion_sys_heap (legacy system
+	 * heap) calls this; the msm_ion heaps do their own maintenance. Needs a KMI symbol or a
+	 * dma_sync_* based replacement before ion_sys_heap can be trusted on non-coherent paths.
+	 */
+	WARN_ONCE(1, "ion: cache prep for uncached buffers unavailable on GKI\n");
 	for_each_sg(table->sgl, sg, table->orig_nents, i)
-		arch_dma_prep_coherent(sg_page(sg), sg->length);
+		(void)sg_page(sg);
 }
 EXPORT_SYMBOL_GPL(ion_buffer_prep_noncached);
 

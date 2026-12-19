@@ -309,6 +309,41 @@ static int ion_assign_heap_id(struct ion_heap *heap, struct ion_device *dev)
 	return 0;
 }
 
+/* plist_add() is not in the GKI KMI: local copy of lib/plist.c */
+#define plist_check_head(h) do { } while (0)
+static void ion_plist_add(struct plist_node *node, struct plist_head *head)
+{
+	struct plist_node *first, *iter, *prev = NULL;
+	struct list_head *node_next = &head->node_list;
+
+	plist_check_head(head);
+	WARN_ON(!plist_node_empty(node));
+	WARN_ON(!list_empty(&node->prio_list));
+
+	if (plist_head_empty(head))
+		goto ins_node;
+
+	first = iter = plist_first(head);
+
+	do {
+		if (node->prio < iter->prio) {
+			node_next = &iter->node_list;
+			break;
+		}
+
+		prev = iter;
+		iter = list_entry(iter->prio_list.next,
+				struct plist_node, prio_list);
+	} while (iter != first);
+
+	if (!prev || prev->prio != node->prio)
+		list_add_tail(&node->prio_list, &iter->prio_list);
+ins_node:
+	list_add_tail(&node->node_list, node_next);
+
+	plist_check_head(head);
+}
+
 int __ion_device_add_heap(struct ion_heap *heap, struct module *owner)
 {
 	struct ion_device *dev = internal_dev;
@@ -383,7 +418,7 @@ int __ion_device_add_heap(struct ion_heap *heap, struct module *owner)
 	 * the list later attempt higher id numbers first
 	 */
 	plist_node_init(&heap->node, -heap->id);
-	plist_add(&heap->node, &dev->heaps);
+	ion_plist_add(&heap->node, &dev->heaps);
 
 	up_write(&dev->lock);
 
@@ -516,4 +551,6 @@ err_reg:
 	kfree(idev);
 	return ret;
 }
-subsys_initcall(ion_device_create);
+module_init(ion_device_create);
+MODULE_LICENSE("GPL v2");
+MODULE_DESCRIPTION("ION core as a vendor module (GKI has no ION)");
