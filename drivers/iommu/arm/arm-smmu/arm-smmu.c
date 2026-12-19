@@ -4159,7 +4159,11 @@ static int arm_smmu_device_probe(struct platform_device *pdev)
 
 	platform_set_drvdata(pdev, smmu);
 	arm_smmu_device_reset(smmu);
-	arm_smmu_test_smr_masks(smmu);
+	/* The probe write goes to an SMR the hypervisor may own; keep the full masks. */
+	if (!(smmu->options & ARM_SMMU_OPT_SKIP_INIT))
+		arm_smmu_test_smr_masks(smmu);
+	else
+		smmu->smr_mask_mask = smmu->streamid_mask;
 	arm_smmu_interrupt_selftest(smmu);
 
 	/*
