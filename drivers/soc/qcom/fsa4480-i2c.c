@@ -374,7 +374,7 @@ static int fsa4480_probe(struct i2c_client *i2c,
 
 	BLOCKING_INIT_NOTIFIER_HEAD(&fsa_priv->fsa4480_notifier);
 
-#ifdef CONFIG_MMHARDWARE_OTHER_DETECTION
+#if IS_ENABLED(CONFIG_MMHARDWARE_OTHER_DETECTION)
 	register_otherkobj_under_mmsysfs(MM_HW_AS, "audioswitch");
 #endif
 	return 0;
