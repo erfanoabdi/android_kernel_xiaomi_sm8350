@@ -12,17 +12,13 @@
 #define _ION_TRACE_H
 
 #include <linux/tracepoint.h>
+#include <linux/hash.h>
 
 #ifndef __ION_PTR_TO_HASHVAL
 static unsigned int __maybe_unused __ion_ptr_to_hash(const void *ptr)
 {
-	unsigned long hashval;
-
-	if (ptr_to_hashval(ptr, &hashval))
-		return 0;
-
-	/* The hashed value is only 32-bit */
-	return (unsigned int)hashval;
+	/* ptr_to_hashval() is not in the GKI KMI; trace-only value */
+	return hash_long((unsigned long)ptr, 32);
 }
 
 #define __ION_PTR_TO_HASHVAL
