@@ -1593,6 +1593,9 @@ void pil_desc_release(struct pil_desc *desc)
 	struct pil_priv *priv = desc->priv;
 
 	if (priv) {
+		/* requested in pil_desc_init(); a deferred probe would otherwise leak it */
+		if (desc->proxy_unvote_irq)
+			free_irq(desc->proxy_unvote_irq, desc);
 		ida_simple_remove(&pil_ida, priv->id);
 		flush_delayed_work(&priv->proxy);
 		wakeup_source_unregister(priv->ws);
