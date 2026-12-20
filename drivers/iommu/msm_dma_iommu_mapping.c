@@ -228,8 +228,9 @@ static inline int __msm_dma_map_sg(struct device *dev, struct scatterlist *sg,
 	} else {
 		if (nents == iommu_map->nents &&
 		    dir == iommu_map->dir &&
-		    (attrs & ~DMA_ATTR_SKIP_CPU_SYNC) ==
-		    (iommu_map->attrs & ~DMA_ATTR_SKIP_CPU_SYNC) &&
+		    (attrs & ~(DMA_ATTR_SKIP_CPU_SYNC | DMA_ATTR_FORCE_NON_COHERENT)) ==
+		    (iommu_map->attrs &
+		     ~(DMA_ATTR_SKIP_CPU_SYNC | DMA_ATTR_FORCE_NON_COHERENT)) &&
 		    sg_phys(sg) == iommu_map->buf_start_addr) {
 			struct scatterlist *sg_tmp = sg;
 			struct scatterlist *map_sg;
