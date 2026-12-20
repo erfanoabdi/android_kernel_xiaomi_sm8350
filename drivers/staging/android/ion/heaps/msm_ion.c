@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/err.h>
@@ -23,6 +23,12 @@
 #define ION_NOT_READY 0
 #define ION_INIT_FAILURE 1
 #define ION_READY 2
+
+#ifdef CONFIG_PANIC_ON_MSM_ION_HEAPS_FAILURE
+#define MSM_ION_WARN(fmt...) panic(fmt)
+#else /* CONFIG_PANIC_ON_MSM_ION_HEAPS_FAILURE */
+#define MSM_ION_WARN(fmt...) WARN(1, fmt)
+#endif /* CONFIG_PANIC_ON_MSM_ION_HEAPS_FAILURE */
 
 static int num_heaps;
 static int status = ION_NOT_READY;
@@ -91,6 +97,10 @@ static struct ion_heap_desc ion_heap_meta[] = {
 		.id	= ION_AUDIO_ML_HEAP_ID,
 		.name	= ION_AUDIO_ML_HEAP_NAME,
 	},
+	{
+		.id	= ION_AUDIO_CARVEOUT_HEAP_ID,
+		.name	= ION_AUDIO_CARVEOUT_HEAP_NAME,
+	},
 };
 
 #define MAKE_HEAP_TYPE_MAPPING(h) { .name = #h, \
@@ -101,6 +111,7 @@ static struct heap_types_info {
 	int heap_type;
 } heap_types_info[] = {
 	MAKE_HEAP_TYPE_MAPPING(MSM_SYSTEM),
+	MAKE_HEAP_TYPE_MAPPING(MSM_CARVEOUT),
 	MAKE_HEAP_TYPE_MAPPING(SECURE_CARVEOUT),
 	MAKE_HEAP_TYPE_MAPPING(DMA),
 	MAKE_HEAP_TYPE_MAPPING(SYSTEM_SECURE),
@@ -159,6 +170,9 @@ static struct ion_heap *ion_heap_create(struct ion_platform_heap *heap_data)
 	switch (heap_type) {
 	case ION_HEAP_TYPE_MSM_SYSTEM:
 		heap = ion_msm_system_heap_create(heap_data);
+		break;
+	case ION_HEAP_TYPE_MSM_CARVEOUT:
+		heap = ion_carveout_heap_create(heap_data);
 		break;
 #ifdef CONFIG_CMA
 	case ION_HEAP_TYPE_DMA:
@@ -236,9 +250,10 @@ bool msm_ion_heap_is_secure(int heap_id)
 {
 	struct ion_heap *heap = ion_heap_by_id(heap_id);
 
-	if (IS_ERR(heap) || !(heap->type == ION_HEAP_TYPE_SECURE_CARVEOUT ||
-			      heap->type == ION_HEAP_TYPE_SYSTEM_SECURE ||
-			      heap->type == ION_HEAP_TYPE_HYP_CMA))
+	if (IS_ERR(heap) ||
+	    !(heap->type == (enum ion_heap_type)ION_HEAP_TYPE_SECURE_CARVEOUT ||
+	      heap->type == (enum ion_heap_type)ION_HEAP_TYPE_SYSTEM_SECURE ||
+	      heap->type == (enum ion_heap_type)ION_HEAP_TYPE_HYP_CMA))
 		return false;
 
 	return true;
@@ -324,8 +339,12 @@ static int msm_ion_get_heap_type_from_dt_node(struct device_node *node,
 	int i, ret = -EINVAL;
 
 	ret = of_property_read_string(node, "qcom,ion-heap-type", &name);
-	if (ret)
+	if (ret) {
+		pr_err("Reading %s property in node %s failed with err %d.\n",
+		       "qcom,ion-heap-type", of_node_full_name(node), ret);
 		goto out;
+	}
+
 	for (i = 0; i < ARRAY_SIZE(heap_types_info); ++i) {
 		if (!strcmp(heap_types_info[i].name, name)) {
 			*heap_type = heap_types_info[i].heap_type;
@@ -333,8 +352,9 @@ static int msm_ion_get_heap_type_from_dt_node(struct device_node *node,
 			goto out;
 		}
 	}
-	WARN(1, "Unknown heap type: %s. You might need to update heap_types_info in %s",
-	     name, __FILE__);
+
+	pr_err("Unknown heap type: %s. Check and update %s:heap_types_info\n",
+	       name, __FILE__);
 out:
 	return ret;
 }
@@ -357,9 +377,10 @@ static int msm_ion_populate_heap(struct device_node *node,
 			break;
 		}
 	}
+
 	if (ret)
-		pr_err("%s: Unable to populate heap, error: %d\n", __func__,
-		       ret);
+		MSM_ION_WARN("%s: Unable to populate heap id 0x%x, error: %d\n",
+			     __func__, heap->id, ret);
 	return ret;
 }
 
@@ -465,7 +486,11 @@ static int msm_ion_get_heap_dt_data(struct device_node *node,
 		ret = init_reserved_memory(heap, pnode);
 
 	of_node_put(pnode);
-	WARN(ret, "Failed to parse DT node for heap %s\n", heap->name);
+
+	if (ret)
+		MSM_ION_WARN("Failed to parse DT node for heap %s\n",
+			     heap->name);
+
 	return ret;
 }
 

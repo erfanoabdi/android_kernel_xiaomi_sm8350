@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (C) 2011 Google, Inc.
- * Copyright (c) 2011-2019, The Linux Foundation. All rights reserved.
+ * Copyright (c) 2011-2020, The Linux Foundation. All rights reserved.
  */
 
 #include <linux/device.h>
 #include <linux/dma-buf.h>
+#include <linux/dma-map-ops.h>
 #include <linux/err.h>
 #include <linux/export.h>
 #include <linux/file.h>
@@ -21,6 +22,9 @@
 
 #include "msm_ion_priv.h"
 #include "ion_secure_util.h"
+
+/* shortcut: 5.10 lost dev->dma_coherent_hint_cached, so devices using the DT hint get full CMOs (correct, slower); port the hint to drivers/iommu if profiling shows it matters */
+#define dev_is_dma_coherent_hint_cached(dev) false
 
 static void *msm_ion_buffer_kmap_get(struct ion_buffer *buffer)
 {
@@ -44,7 +48,7 @@ static void *msm_ion_buffer_kmap_get(struct ion_buffer *buffer)
 static void msm_ion_buffer_kmap_put(struct ion_buffer *buffer)
 {
 	if (buffer->kmap_cnt == 0) {
-		pr_warn_ratelimited("ION client likely missing a call to dma_buf_vmap, pid:%d\n",
+		pr_warn_ratelimited("ION client likely missing a call to dma_buf_kmap or dma_buf_vmap, pid:%d\n",
 				    current->pid);
 		return;
 	}
@@ -89,10 +93,17 @@ static void free_duped_table(struct sg_table *table)
 	kfree(table);
 }
 
+struct msm_ion_dma_buf_attachment {
+	struct device *dev;
+	struct sg_table *table;
+	struct list_head list;
+	bool dma_mapped;
+};
+
 static int msm_ion_dma_buf_attach(struct dma_buf *dmabuf,
 			      struct dma_buf_attachment *attachment)
 {
-	struct ion_dma_buf_attachment *a;
+	struct msm_ion_dma_buf_attachment *a;
 	struct sg_table *table;
 	struct ion_buffer *buffer = dmabuf->priv;
 
@@ -108,7 +119,7 @@ static int msm_ion_dma_buf_attach(struct dma_buf *dmabuf,
 
 	a->table = table;
 	a->dev = attachment->dev;
-	a->mapped = false;
+	a->dma_mapped = false;
 	INIT_LIST_HEAD(&a->list);
 
 	attachment->priv = a;
@@ -123,7 +134,7 @@ static int msm_ion_dma_buf_attach(struct dma_buf *dmabuf,
 static void msm_ion_dma_buf_detatch(struct dma_buf *dmabuf,
 				struct dma_buf_attachment *attachment)
 {
-	struct ion_dma_buf_attachment *a = attachment->priv;
+	struct msm_ion_dma_buf_attachment *a = attachment->priv;
 	struct ion_buffer *buffer = dmabuf->priv;
 
 	mutex_lock(&buffer->lock);
@@ -143,7 +154,7 @@ static struct sg_table
 *msm_ion_map_dma_buf(struct dma_buf_attachment *attachment,
 		     enum dma_data_direction direction)
 {
-	struct ion_dma_buf_attachment *a = attachment->priv;
+	struct msm_ion_dma_buf_attachment *a = attachment->priv;
 	struct sg_table *table;
 	int count, map_attrs;
 	struct ion_buffer *buffer = attachment->dmabuf->priv;
@@ -152,11 +163,28 @@ static struct sg_table
 	table = a->table;
 
 	map_attrs = attachment->dma_map_attrs;
+	mutex_lock(&buffer->lock);
 	if (!(buffer->flags & ION_FLAG_CACHED) ||
 	    !hlos_accessible_buffer(buffer))
 		map_attrs |= DMA_ATTR_SKIP_CPU_SYNC;
 
-	mutex_lock(&buffer->lock);
+	if ((buffer->flags & ION_FLAG_CACHED) &&
+	    hlos_accessible_buffer(buffer) &&
+	    dev_is_dma_coherent_hint_cached(attachment->dev))
+		map_attrs |= DMA_ATTR_FORCE_COHERENT;
+
+	if (((dev_is_dma_coherent(attachment->dev) &&
+	      !(map_attrs & DMA_ATTR_FORCE_NON_COHERENT)) ||
+	     (map_attrs & DMA_ATTR_FORCE_COHERENT)) &&
+	    !(buffer->flags & ION_FLAG_CACHED)) {
+		/*
+		 * Uncached buffer on a coherent-looking device (the SDE SMMU CB on
+		 * 5.10): map it non-coherent instead of failing the framebuffer
+		 * import, which left the display black.
+		 */
+		map_attrs |= DMA_ATTR_FORCE_NON_COHERENT | DMA_ATTR_SKIP_CPU_SYNC;
+	}
+
 	if (map_attrs & DMA_ATTR_SKIP_CPU_SYNC)
 		trace_ion_dma_map_cmo_skip(attachment->dev,
 					   ino,
@@ -187,7 +215,7 @@ static struct sg_table
 		return ERR_PTR(-ENOMEM);
 	}
 
-	a->mapped = true;
+	a->dma_mapped = true;
 	mutex_unlock(&buffer->lock);
 	return table;
 }
@@ -218,15 +246,20 @@ static void msm_ion_unmap_dma_buf(struct dma_buf_attachment *attachment,
 {
 	int map_attrs;
 	struct ion_buffer *buffer = attachment->dmabuf->priv;
-	struct ion_dma_buf_attachment *a = attachment->priv;
+	struct msm_ion_dma_buf_attachment *a = attachment->priv;
 	unsigned long ino = file_inode(attachment->dmabuf->file)->i_ino;
 
+	mutex_lock(&buffer->lock);
 	map_attrs = attachment->dma_map_attrs;
 	if (!(buffer->flags & ION_FLAG_CACHED) ||
 	    !hlos_accessible_buffer(buffer))
 		map_attrs |= DMA_ATTR_SKIP_CPU_SYNC;
 
-	mutex_lock(&buffer->lock);
+	if ((buffer->flags & ION_FLAG_CACHED) &&
+	    hlos_accessible_buffer(buffer) &&
+	    dev_is_dma_coherent_hint_cached(attachment->dev))
+		map_attrs |= DMA_ATTR_FORCE_COHERENT;
+
 	if (map_attrs & DMA_ATTR_SKIP_CPU_SYNC)
 		trace_ion_dma_unmap_cmo_skip(attachment->dev,
 					     ino,
@@ -250,7 +283,7 @@ static void msm_ion_unmap_dma_buf(struct dma_buf_attachment *attachment,
 	else
 		dma_unmap_sg_attrs(attachment->dev, table->sgl, table->nents,
 				   direction, map_attrs);
-	a->mapped = false;
+	a->dma_mapped = false;
 	mutex_unlock(&buffer->lock);
 }
 
@@ -270,31 +303,134 @@ void ion_pages_sync_for_device(struct device *dev, struct page *page,
 	dma_sync_sg_for_device(dev, &sg, 1, dir);
 }
 
+static void __msm_ion_vm_open(struct ion_buffer *buffer)
+{
+	struct msm_ion_buf_lock_state *lock_state = buffer->priv_virt;
+
+	lock_state->vma_count++;
+}
+
+static void msm_ion_vm_open(struct vm_area_struct *vma)
+{
+	struct ion_buffer *buffer = vma->vm_private_data;
+
+	mutex_lock(&buffer->lock);
+	__msm_ion_vm_open(buffer);
+	mutex_unlock(&buffer->lock);
+}
+
+static void msm_ion_vm_close(struct vm_area_struct *vma)
+{
+	struct ion_buffer *buffer = vma->vm_private_data;
+	struct msm_ion_buf_lock_state *lock_state = buffer->priv_virt;
+
+	mutex_lock(&buffer->lock);
+	lock_state->vma_count--;
+	mutex_unlock(&buffer->lock);
+}
+
+static const struct vm_operations_struct msm_ion_vma_ops = {
+	.open = msm_ion_vm_open,
+	.close = msm_ion_vm_close,
+};
+
 static int msm_ion_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
 {
 	struct ion_buffer *buffer = dmabuf->priv;
+	struct msm_ion_buf_lock_state *lock_state = buffer->priv_virt;
 	int ret = 0;
 
+	mutex_lock(&buffer->lock);
 	if (!hlos_accessible_buffer(buffer)) {
 		pr_err_ratelimited("%s: this buffer cannot be mapped to userspace\n",
 				   __func__);
+		mutex_unlock(&buffer->lock);
 		return -EINVAL;
 	}
 
 	if (!(buffer->flags & ION_FLAG_CACHED))
 		vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
 
-	mutex_lock(&buffer->lock);
 	/* now map it to userspace */
 	ret = ion_heap_map_user(buffer->heap, buffer, vma);
-	mutex_unlock(&buffer->lock);
 
-	if (ret)
+	if (ret) {
 		pr_err("%s: failure mapping buffer to userspace\n",
 		       __func__);
+	} else if (lock_state) {
+		vma->vm_private_data = buffer;
+		vma->vm_ops = &msm_ion_vma_ops;
+		__msm_ion_vm_open(buffer);
+	}
+
+	mutex_unlock(&buffer->lock);
+	return ret;
+}
+
+static bool is_msm_ion_dma_buf(struct ion_buffer *buffer)
+{
+	return buffer->heap->buf_ops.attach == msm_ion_dma_buf_attach;
+}
+
+int msm_ion_dma_buf_lock(struct dma_buf *dmabuf)
+{
+	struct ion_buffer *buffer;
+	struct msm_ion_buf_lock_state *lock_state;
+	int ret;
+
+	if (!dmabuf)
+		return -EINVAL;
+
+	buffer = dmabuf->priv;
+	lock_state = buffer->priv_virt;
+
+	if ((!lock_state) || !is_msm_ion_dma_buf(buffer)) {
+		pr_err("%s: userspace map locking is not supported for this dma-buf\n",
+		       __func__);
+		return -EINVAL;
+	}
+
+	mutex_lock(&buffer->lock);
+	if (lock_state->locked) {
+		ret = -EINVAL;
+		pr_err("%s: buffer is already locked\n", __func__);
+	} else if (lock_state->vma_count) {
+		ret = -EBUSY;
+	} else {
+		ret = 0;
+		lock_state->locked = true;
+	}
+	mutex_unlock(&buffer->lock);
 
 	return ret;
 }
+EXPORT_SYMBOL(msm_ion_dma_buf_lock);
+
+void msm_ion_dma_buf_unlock(struct dma_buf *dmabuf)
+{
+	struct ion_buffer *buffer;
+	struct msm_ion_buf_lock_state *lock_state;
+
+	if (!dmabuf)
+		return;
+
+	buffer = dmabuf->priv;
+	lock_state = buffer->priv_virt;
+
+	if (!lock_state || !is_msm_ion_dma_buf(buffer)) {
+		pr_err("%s: userspace map unlocking is not supported for this dma-buf\n",
+		       __func__);
+		return;
+	}
+
+	mutex_lock(&buffer->lock);
+	if (!lock_state->locked)
+		pr_warn("%s: buffer is already unlocked\n", __func__);
+	else
+		lock_state->locked = false;
+	mutex_unlock(&buffer->lock);
+}
+EXPORT_SYMBOL(msm_ion_dma_buf_unlock);
 
 static void msm_ion_dma_buf_release(struct dma_buf *dmabuf)
 {
@@ -309,14 +445,13 @@ static void *msm_ion_dma_buf_vmap(struct dma_buf *dmabuf)
 	struct ion_buffer *buffer = dmabuf->priv;
 	void *vaddr = ERR_PTR(-EINVAL);
 
-	if (hlos_accessible_buffer(buffer)) {
-		mutex_lock(&buffer->lock);
+	mutex_lock(&buffer->lock);
+	if (hlos_accessible_buffer(buffer))
 		vaddr = msm_ion_buffer_kmap_get(buffer);
-		mutex_unlock(&buffer->lock);
-	} else {
+	else
 		pr_warn_ratelimited("heap %s doesn't support map_kernel\n",
 				    buffer->heap->name);
-	}
+	mutex_unlock(&buffer->lock);
 
 	return vaddr;
 }
@@ -325,11 +460,10 @@ static void msm_ion_dma_buf_vunmap(struct dma_buf *dmabuf, void *vaddr)
 {
 	struct ion_buffer *buffer = dmabuf->priv;
 
-	if (hlos_accessible_buffer(buffer)) {
-		mutex_lock(&buffer->lock);
+	mutex_lock(&buffer->lock);
+	if (hlos_accessible_buffer(buffer))
 		msm_ion_buffer_kmap_put(buffer);
-		mutex_unlock(&buffer->lock);
-	}
+	mutex_unlock(&buffer->lock);
 }
 
 static int ion_sgl_sync_range(struct device *dev, struct scatterlist *sgl,
@@ -347,6 +481,9 @@ static int ion_sgl_sync_range(struct device *dev, struct scatterlist *sgl,
 			break;
 
 		if (i > 0) {
+			if (!get_dma_ops(dev))
+				return 0;
+
 			pr_warn_ratelimited("Partial cmo only supported with 1 segment\n"
 				"is dma_set_max_seg_size being set on dev:%s\n",
 				dev_name(dev));
@@ -392,10 +529,11 @@ static int msm_ion_dma_buf_begin_cpu_access(struct dma_buf *dmabuf,
 					    enum dma_data_direction direction)
 {
 	struct ion_buffer *buffer = dmabuf->priv;
-	struct ion_dma_buf_attachment *a;
+	struct msm_ion_dma_buf_attachment *a;
 	unsigned long ino = file_inode(dmabuf->file)->i_ino;
 	int ret = 0;
 
+	mutex_lock(&buffer->lock);
 	if (!hlos_accessible_buffer(buffer)) {
 		trace_ion_begin_cpu_access_cmo_skip(NULL, ino,
 						    ion_buffer_cached(buffer),
@@ -410,7 +548,6 @@ static int msm_ion_dma_buf_begin_cpu_access(struct dma_buf *dmabuf,
 		goto out;
 	}
 
-	mutex_lock(&buffer->lock);
 
 	if (IS_ENABLED(CONFIG_ION_FORCE_DMA_SYNC)) {
 		struct device *dev = msm_ion_heap_device(buffer->heap);
@@ -420,13 +557,11 @@ static int msm_ion_dma_buf_begin_cpu_access(struct dma_buf *dmabuf,
 
 		trace_ion_begin_cpu_access_cmo_apply(dev, ino, true, true,
 						     direction);
-
-		mutex_unlock(&buffer->lock);
 		goto out;
 	}
 
 	list_for_each_entry(a, &buffer->attachments, list) {
-		if (!a->mapped) {
+		if (!a->dma_mapped) {
 			trace_ion_begin_cpu_access_notmapped(a->dev,
 							     ino,
 							     true, true,
@@ -440,8 +575,8 @@ static int msm_ion_dma_buf_begin_cpu_access(struct dma_buf *dmabuf,
 		trace_ion_begin_cpu_access_cmo_apply(a->dev, ino, true,
 						     true, direction);
 	}
-	mutex_unlock(&buffer->lock);
 out:
+	mutex_unlock(&buffer->lock);
 	return ret;
 }
 
@@ -449,10 +584,11 @@ static int msm_ion_dma_buf_end_cpu_access(struct dma_buf *dmabuf,
 					  enum dma_data_direction direction)
 {
 	struct ion_buffer *buffer = dmabuf->priv;
-	struct ion_dma_buf_attachment *a;
+	struct msm_ion_dma_buf_attachment *a;
 	unsigned long ino = file_inode(dmabuf->file)->i_ino;
 	int ret = 0;
 
+	mutex_lock(&buffer->lock);
 	if (!hlos_accessible_buffer(buffer)) {
 		trace_ion_end_cpu_access_cmo_skip(NULL, ino,
 						  ion_buffer_cached(buffer),
@@ -467,7 +603,6 @@ static int msm_ion_dma_buf_end_cpu_access(struct dma_buf *dmabuf,
 		goto out;
 	}
 
-	mutex_lock(&buffer->lock);
 	if (IS_ENABLED(CONFIG_ION_FORCE_DMA_SYNC)) {
 		struct device *dev = msm_ion_heap_device(buffer->heap);
 		struct sg_table *table = buffer->sg_table;
@@ -477,12 +612,11 @@ static int msm_ion_dma_buf_end_cpu_access(struct dma_buf *dmabuf,
 
 		trace_ion_end_cpu_access_cmo_apply(dev, ino, true,
 						   true, direction);
-		mutex_unlock(&buffer->lock);
 		goto out;
 	}
 
 	list_for_each_entry(a, &buffer->attachments, list) {
-		if (!a->mapped) {
+		if (!a->dma_mapped) {
 			trace_ion_end_cpu_access_notmapped(a->dev,
 							   ino,
 							   true, true,
@@ -496,9 +630,9 @@ static int msm_ion_dma_buf_end_cpu_access(struct dma_buf *dmabuf,
 		trace_ion_end_cpu_access_cmo_apply(a->dev, ino, true,
 						   true, direction);
 	}
-	mutex_unlock(&buffer->lock);
 
 out:
+	mutex_unlock(&buffer->lock);
 	return ret;
 }
 
@@ -508,10 +642,11 @@ static int msm_ion_dma_buf_begin_cpu_access_partial(struct dma_buf *dmabuf,
 						unsigned int len)
 {
 	struct ion_buffer *buffer = dmabuf->priv;
-	struct ion_dma_buf_attachment *a;
+	struct msm_ion_dma_buf_attachment *a;
 	unsigned long ino = file_inode(dmabuf->file)->i_ino;
 	int ret = 0;
 
+	mutex_lock(&buffer->lock);
 	if (!hlos_accessible_buffer(buffer)) {
 		trace_ion_begin_cpu_access_cmo_skip(NULL, ino,
 						    ion_buffer_cached(buffer),
@@ -526,7 +661,6 @@ static int msm_ion_dma_buf_begin_cpu_access_partial(struct dma_buf *dmabuf,
 		goto out;
 	}
 
-	mutex_lock(&buffer->lock);
 	if (IS_ENABLED(CONFIG_ION_FORCE_DMA_SYNC)) {
 		struct device *dev = msm_ion_heap_device(buffer->heap);
 		struct sg_table *table = buffer->sg_table;
@@ -540,14 +674,13 @@ static int msm_ion_dma_buf_begin_cpu_access_partial(struct dma_buf *dmabuf,
 		else
 			trace_ion_begin_cpu_access_cmo_skip(dev, ino,
 							    true, true, dir);
-		mutex_unlock(&buffer->lock);
 		goto out;
 	}
 
 	list_for_each_entry(a, &buffer->attachments, list) {
 		int tmp = 0;
 
-		if (!a->mapped) {
+		if (!a->dma_mapped) {
 			trace_ion_begin_cpu_access_notmapped(a->dev,
 							     ino,
 							     true, true,
@@ -567,9 +700,9 @@ static int msm_ion_dma_buf_begin_cpu_access_partial(struct dma_buf *dmabuf,
 			ret = tmp;
 		}
 	}
-	mutex_unlock(&buffer->lock);
 
 out:
+	mutex_unlock(&buffer->lock);
 	return ret;
 }
 
@@ -579,11 +712,12 @@ static int msm_ion_dma_buf_end_cpu_access_partial(struct dma_buf *dmabuf,
 					      unsigned int len)
 {
 	struct ion_buffer *buffer = dmabuf->priv;
-	struct ion_dma_buf_attachment *a;
+	struct msm_ion_dma_buf_attachment *a;
 	unsigned long ino = file_inode(dmabuf->file)->i_ino;
 
 	int ret = 0;
 
+	mutex_lock(&buffer->lock);
 	if (!hlos_accessible_buffer(buffer)) {
 		trace_ion_end_cpu_access_cmo_skip(NULL, ino,
 						  ion_buffer_cached(buffer),
@@ -598,7 +732,6 @@ static int msm_ion_dma_buf_end_cpu_access_partial(struct dma_buf *dmabuf,
 		goto out;
 	}
 
-	mutex_lock(&buffer->lock);
 	if (IS_ENABLED(CONFIG_ION_FORCE_DMA_SYNC)) {
 		struct device *dev = msm_ion_heap_device(buffer->heap);
 		struct sg_table *table = buffer->sg_table;
@@ -614,15 +747,13 @@ static int msm_ion_dma_buf_end_cpu_access_partial(struct dma_buf *dmabuf,
 			trace_ion_end_cpu_access_cmo_skip(dev, ino,
 							  true, true,
 							  direction);
-
-		mutex_unlock(&buffer->lock);
 		goto out;
 	}
 
 	list_for_each_entry(a, &buffer->attachments, list) {
 		int tmp = 0;
 
-		if (!a->mapped) {
+		if (!a->dma_mapped) {
 			trace_ion_end_cpu_access_notmapped(a->dev,
 							   ino,
 							   true, true,
@@ -644,9 +775,9 @@ static int msm_ion_dma_buf_end_cpu_access_partial(struct dma_buf *dmabuf,
 			ret = tmp;
 		}
 	}
-	mutex_unlock(&buffer->lock);
 
 out:
+	mutex_unlock(&buffer->lock);
 	return ret;
 }
 

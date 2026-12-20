@@ -6,6 +6,15 @@ config ION_SYSTEM_HEAP
 	  Choose this option to enable the Ion system heap. The system heap
 	  is backed by pages from the buddy allocator. If in doubt, say Y.
 
+config ION_CARVEOUT_HEAP
+	bool "Ion carveout heap support"
+	depends on ION
+	help
+	  Choose this option to enable carveout heaps with Ion. Carveout heaps
+	  are backed by memory reserved from the system. Allocation times are
+	  typically faster at the cost of memory not being used. Unless you
+	  know your system has these regions, you should say N here.
+
 config ION_CMA_HEAP
 	tristate "Ion CMA heap support"
 	depends on ION && DMA_CMA
@@ -49,3 +58,30 @@ config ION_DEFER_FREE_NO_SCHED_IDLE
 	  Choose this option to remove the SCHED_IDLE flag in case of defer
 	  free thereby increasing the priority of defer free thread.
 	  if you're not sure say Y here.
+
+config ION_POOL_AUTO_REFILL
+	bool "Refill the ION heap pools automatically"
+	depends on ION && QGKI && ION_MSM_HEAPS=y
+	help
+	  Choose this option to refill the ION system heap pools (non-secure)
+	  automatically when the pool pages count becomes lower than a set low mark.
+	  This refilling is done by worker thread which is invoked asynchronously
+	  when the pool count reaches below low mark.
+	  if you're not sure say Y here.
+
+config ION_POOL_FILL_MARK
+	int "ion pool fillmark size in MB"
+	depends on ION_POOL_AUTO_REFILL
+	range 16 256
+	default 100
+	help
+	  Set the fillmark of the pool in terms of mega bytes and the lowmark is
+	  ION_POOL_LOW_MARK_PERCENT of fillmark value.
+
+config PANIC_ON_MSM_ION_HEAPS_FAILURE
+	bool "Trigger kernel panic when msm ion heap probe fails"
+	help
+	This is a debug feature where a kernel panic is triggered when
+	msm ion heap probe fails. This can happen when any invalid heap id,
+	heap types are added in device tree. Panic ensures early detection
+	of such changes.

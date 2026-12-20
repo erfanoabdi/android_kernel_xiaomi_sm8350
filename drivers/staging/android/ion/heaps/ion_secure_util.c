@@ -3,7 +3,7 @@
  * Copyright (c) 2017-2020, The Linux Foundation. All rights reserved.
  */
 
-//#include <linux/haven/hh_rm_drv.h>
+#include <linux/gunyah/gh_rm_drv.h>
 #include <linux/slab.h>
 #include <soc/qcom/secure_buffer.h>
 #include "ion_secure_util.h"
@@ -11,10 +11,10 @@
 
 bool is_secure_vmid_valid(int vmid)
 {
-	//int ret;
-	//hh_vmid_t trusted_vm_vmid;
+	int ret;
+	gh_vmid_t trusted_vm_vmid;
 
-	//ret = hh_rm_get_vmid(HH_TRUSTED_VM, &trusted_vm_vmid);
+	ret = gh_rm_get_vmid(GH_TRUSTED_VM, &trusted_vm_vmid);
 
 	return (vmid == VMID_CP_TOUCH ||
 		vmid == VMID_CP_BITSTREAM ||
@@ -27,8 +27,8 @@ bool is_secure_vmid_valid(int vmid)
 		vmid == VMID_CP_SPSS_SP ||
 		vmid == VMID_CP_SPSS_SP_SHARED ||
 		vmid == VMID_CP_SPSS_HLOS_SHARED ||
-		vmid == VMID_CP_CDSP);
-		/*|| (!ret && vmid == trusted_vm_vmid));*/
+		vmid == VMID_CP_CDSP ||
+		(!ret && vmid == trusted_vm_vmid));
 }
 
 bool is_secure_allocation(unsigned long flags)
@@ -38,8 +38,8 @@ bool is_secure_allocation(unsigned long flags)
 
 int get_secure_vmid(unsigned long flags)
 {
-	//int ret;
-	//hh_vmid_t vmid;
+	int ret;
+	gh_vmid_t vmid;
 
 	if (flags & ION_FLAG_CP_TOUCH)
 		return VMID_CP_TOUCH;
@@ -65,21 +65,19 @@ int get_secure_vmid(unsigned long flags)
 		return VMID_CP_SPSS_HLOS_SHARED;
 	if (flags & ION_FLAG_CP_CDSP)
 		return VMID_CP_CDSP;
-	/*
-	 * if (flags & ION_FLAG_CP_TRUSTED_VM) {
-	 *	ret = hh_rm_get_vmid(HH_TRUSTED_VM, &vmid);
-	 *	if (!ret)
-	 *		return vmid;
-	 *	return ret;
-	 * }
-	 */
+	if (flags & ION_FLAG_CP_TRUSTED_VM) {
+		ret = gh_rm_get_vmid(GH_TRUSTED_VM, &vmid);
+		if (!ret)
+			return vmid;
+		return ret;
+	}
 	return -EINVAL;
 }
 
 int get_ion_flags(u32 vmid)
 {
-	//int ret;
-	//hh_vmid_t trusted_vm_vmid;
+	int ret;
+	gh_vmid_t trusted_vm_vmid;
 
 	if (vmid == VMID_CP_TOUCH)
 		return ION_FLAG_CP_TOUCH;
@@ -108,11 +106,9 @@ int get_ion_flags(u32 vmid)
 	if (vmid == VMID_CP_CDSP)
 		return ION_FLAG_CP_CDSP;
 
-	/*
-	 * ret = hh_rm_get_vmid(HH_TRUSTED_VM, &trusted_vm_vmid);
-	 * if (!ret && vmid == trusted_vm_vmid)
-	 *	return ION_FLAG_CP_TRUSTED_VM;
-	 */
+	ret = gh_rm_get_vmid(GH_TRUSTED_VM, &trusted_vm_vmid);
+	if (!ret && vmid == trusted_vm_vmid)
+		return ION_FLAG_CP_TRUSTED_VM;
 	return -EINVAL;
 }
 EXPORT_SYMBOL(get_ion_flags);
@@ -283,6 +279,8 @@ out:
 
 bool hlos_accessible_buffer(struct ion_buffer *buffer)
 {
+	struct msm_ion_buf_lock_state *lock_state = buffer->priv_virt;
+
 	if ((buffer->flags & ION_FLAG_SECURE) &&
 	    !(buffer->flags & ION_FLAG_CP_HLOS) &&
 	    !(buffer->flags & ION_FLAG_CP_SPSS_HLOS_SHARED))
@@ -290,6 +288,8 @@ bool hlos_accessible_buffer(struct ion_buffer *buffer)
 	else if ((get_secure_vmid(buffer->flags) > 0) &&
 		 !(buffer->flags & ION_FLAG_CP_HLOS) &&
 		 !(buffer->flags & ION_FLAG_CP_SPSS_HLOS_SHARED))
+		return false;
+	else if (lock_state && lock_state->locked)
 		return false;
 
 	return true;
