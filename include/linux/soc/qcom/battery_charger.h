@@ -19,7 +19,7 @@ enum bc_hboost_event {
 	VMAX_CLAMP,
 };
 
-#if IS_ENABLED(CONFIG_QTI_BATTERY_CHARGER)
+#if IS_ENABLED(CONFIG_QTI_BATTERY_CHARGER) || IS_ENABLED(CONFIG_QTI_BATTERY_CHARGER_EXTERNAL)
 int qti_battery_charger_get_prop(const char *name,
 				enum battery_charger_prop prop_id, int *val);
 int qti_battery_charger_set_prop(const char *name,

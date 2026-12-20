@@ -447,6 +447,14 @@ config QTI_BATTERY_CHARGER
 	  To compile the driver as a module, choose M here: the module will be
 	  called qti_battery_charger.
 
+config QTI_BATTERY_CHARGER_EXTERNAL
+	bool "QTI battery charger API provided by an external module"
+	depends on !QTI_BATTERY_CHARGER
+	help
+	  Say Y here when qti_battery_charger_main.ko is built outside this
+	  tree. Drivers that use include/linux/soc/qcom/battery_charger.h
+	  then call the real charger API instead of the inline stubs.
+
 config SCHGM_FLASH
 	tristate "charger flash"
 	depends on QTI_BATTERY_CHARGER
