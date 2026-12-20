@@ -911,6 +911,19 @@ struct ctl_table walt_base_table[] = {
 	{ },
 };
 
+/*
+ * The msm-5.4 kernels, and the stock perf HAL configs written for them, keep
+ * these tunables in /proc/sys/kernel/. Expose them there too.
+ */
+struct ctl_table walt_kernel_base_table[] = {
+	{
+		.procname	= "kernel",
+		.mode		= 0555,
+		.child		= walt_table,
+	},
+	{ },
+};
+
 void walt_tunables(void)
 {
 	int i;

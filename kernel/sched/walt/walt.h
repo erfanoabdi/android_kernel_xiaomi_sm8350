@@ -281,6 +281,7 @@ extern unsigned int sysctl_sched_skip_sp_newly_idle_lb;
 extern unsigned int sysctl_sched_asymcap_boost;
 extern struct ctl_table walt_table[];
 extern struct ctl_table walt_base_table[];
+extern struct ctl_table walt_kernel_base_table[];
 extern void walt_tunables(void);
 extern void walt_update_group_thresholds(void);
 extern void sched_window_nr_ticks_change(void);

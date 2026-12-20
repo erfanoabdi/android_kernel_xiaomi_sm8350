@@ -4415,6 +4415,9 @@ static void walt_init(struct work_struct *work)
 	hdr = register_sysctl_table(walt_base_table);
 	kmemleak_not_leak(hdr);
 
+	hdr = register_sysctl_table(walt_kernel_base_table);
+	kmemleak_not_leak(hdr);
+
 	input_boost_init();
 	core_ctl_init();
 	walt_boost_init();
