@@ -4396,7 +4396,8 @@ static void __exit msm_geni_serial_exit(void)
 {
 	platform_driver_unregister(&msm_geni_serial_platform_driver);
 	uart_unregister_driver(&msm_geni_serial_hs_driver);
-	console_unregister(&msm_geni_console_driver);
+	if (con_enabled)
+		console_unregister(&msm_geni_console_driver);
 }
 module_exit(msm_geni_serial_exit);
 
