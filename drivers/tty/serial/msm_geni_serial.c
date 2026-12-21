@@ -113,6 +113,10 @@ module_param(con_enabled, bool, 0644);
 #define UART_DMA_RX_BREAK	(GENMASK(8, 7))
 
 #define UART_OVERSAMPLING	(32)
+/* msm-5.4 generic PM vote ioctls, still issued by the vendor BT HAL */
+#define TIOCPMGET	0x544D
+#define TIOCPMPUT	0x544E
+
 #define STALE_TIMEOUT		(16)
 #define STALE_COUNT		(DEFAULT_BITS_PER_CHAR * STALE_TIMEOUT)
 #define SEC_TO_USEC		(1000000)
@@ -784,12 +788,14 @@ static int msm_geni_serial_ioctl(struct uart_port *uport, unsigned int cmd,
 	enum uart_error_code uart_error;
 
 	switch (cmd) {
+	case TIOCPMGET:
 	case MSM_GENI_SERIAL_TIOCPMGET: {
 		if (port->pm_auto_suspend_disable)
 			break;
 		ret = vote_clock_on(uport);
 		break;
 	}
+	case TIOCPMPUT:
 	case MSM_GENI_SERIAL_TIOCPMPUT: {
 		if (port->pm_auto_suspend_disable)
 			break;
