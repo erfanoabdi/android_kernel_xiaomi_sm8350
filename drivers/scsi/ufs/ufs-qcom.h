@@ -402,6 +402,7 @@ struct ufs_qcom_host {
 #endif
 #if IS_ENABLED(CONFIG_QTI_HW_KEY_MANAGER)
 	void __iomem *ice_hwkm_mmio;
+	bool hwkm_probed;
 #endif
 
 	bool reset_in_progress;

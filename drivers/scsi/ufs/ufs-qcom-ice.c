@@ -12,6 +12,7 @@
 
 #include "ufshcd-crypto.h"
 #include <linux/crypto-qti-common.h>
+#include <linux/hwkm.h>
 #include "ufs-qcom.h"
 
 #define AES_256_XTS_KEY_SIZE			64
@@ -185,6 +186,21 @@ int ufs_qcom_ice_enable(struct ufs_qcom_host *host)
 
 	qcom_ice_low_power_mode_enable(host);
 	qcom_ice_optimization_enable(host);
+#if IS_ENABLED(CONFIG_QTI_HW_KEY_MANAGER)
+	/* no TME on this SoC: the CPU sets the transport key, once, at host init */
+	if (!IS_ENABLED(CONFIG_MSM_TMECOM_QMP) && !host->hwkm_probed) {
+		int err;
+		struct ice_mmio_data mmio_data = {
+			.ice_base_mmio = host->ice_mmio,
+			.ice_hwkm_mmio = host->ice_hwkm_mmio,
+		};
+
+		host->hwkm_probed = true;
+		err = qti_hwkm_init(&mmio_data);
+		if (err)
+			dev_err(host->hba->dev, "HWKM init failed: %d\n", err);
+	}
+#endif
 	return ufs_qcom_ice_resume(host);
 }
 
