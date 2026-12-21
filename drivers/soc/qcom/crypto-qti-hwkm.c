@@ -10,15 +10,30 @@
 #include <linux/hwkm.h>
 #include <linux/module.h>
 #include <linux/kernel.h>
-#include <asm/cacheflush.h>
-#include <linux/qcom_scm.h>
-#include <linux/qtee_shmbridge.h>
 
 #include "crypto-qti-ice-regs.h"
 #include "crypto-qti-platform.h"
 #include "hwkmregs.h"
 
-#define KEYMANAGER_ICE_MAP_SLOT(slot, offset)	((slot * 2) + offset)
+#define TPKEY_SLOT_ICEMEM_SLAVE		0x92
+#define KEYMANAGER_ICE_MAP_SLOT(slot)	((slot * 2) + 10)
+#define GP_KEYSLOT			140
+#define RAW_SECRET_KEYSLOT		141
+
+#define SLOT_EMPTY_ERROR		0x1000
+#define INLINECRYPT_CTX			"inline encryption key"
+#define RAW_SECRET_CTX			"raw secret"
+#define BYTE_ORDER_VAL			8
+#define KEY_WRAPPED_SIZE		68
+/* the destination encoding the key manager firmware expects in a key policy */
+#define KM_POLICY_ICE_DEST		((enum hwkm_destination)10)
+/* key manager v1 policy field encodings; the TME-era enums do not fit the packed word */
+#define KM_V1_SW_KEY			((enum hwkm_security_level)0)
+#define KM_V1_MANAGED_KEY		((enum hwkm_security_level)1)
+#define KM_V1_GENERIC_KEY		((enum hwkm_type)4)
+#define KM_V1_AES256_CBC		((enum hwkm_alg)5)
+#define KM_V1_AES256_XTS		((enum hwkm_alg)16)
+
 
 union crypto_cfg {
 	__le32 regval[2];
@@ -32,101 +47,67 @@ union crypto_cfg {
 };
 
 static bool qti_hwkm_init_done;
-int offset;
 
-static void print_key(const struct blk_crypto_key *key,
-				unsigned int slot)
+static int crypto_qti_hwkm_evict_slot(unsigned int slot, bool double_key)
 {
-	int i = 0;
+	struct hwkm_cmd cmd_clear;
+	struct hwkm_rsp rsp_clear;
 
-	pr_err("%s: Printing key for slot %d\n", __func__, slot);
-	for (i = 0; i < key->size; i++)
-		pr_err("key->raw[%d] = 0x%x\n", i, key->raw[i]);
+	memset(&cmd_clear, 0, sizeof(cmd_clear));
+	cmd_clear.op = KEY_SLOT_CLEAR;
+	cmd_clear.clear.dks = slot;
+	if (double_key)
+		cmd_clear.clear.is_double_key = true;
+	return qti_hwkm_handle_cmd(&cmd_clear, &rsp_clear);
 }
 
-static int crypto_qti_program_hwkm_tz(const struct blk_crypto_key *key,
-						unsigned int slot)
+static int crypto_qti_hwkm_init(const struct ice_mmio_data *mmio_data)
 {
-	int err = 0;
-	struct qtee_shm shm;
+	int err;
 
-	err = qtee_shmbridge_allocate_shm(key->size, &shm);
-	if (err)
-		return -ENOMEM;
-
-	memcpy(shm.vaddr, key->raw, key->size);
-	qtee_shmbridge_flush_shm_buf(&shm);
-
-	err = qcom_scm_config_set_ice_key(slot, shm.paddr, key->size,
-					0, 0, 0);
-	if (err) {
-		pr_err("%s:SCM call Error for get contents keyblob: 0x%x\n",
-				__func__, err);
-		print_key(key, slot);
+	/*
+	 * A second SET_TPKEY would replace the transport key that keyblobs
+	 * already handed out are wrapped with, so only init when needed.
+	 */
+	if (!qti_hwkm_init_required(mmio_data) && qti_hwkm_is_ice_tpkey_set(mmio_data)) {
+		qti_hwkm_init_done = true;
+		return 0;
 	}
 
-	qtee_shmbridge_inv_shm_buf(&shm);
-	qtee_shmbridge_free_shm(&shm);
-	return err;
-}
-
-int crypto_qti_get_hwkm_raw_secret_tz(
-				const u8 *wrapped_key,
-				unsigned int wrapped_key_size, u8 *secret,
-				unsigned int secret_size)
-{
-	int err = 0;
-	struct qtee_shm shm_key, shm_secret;
-
-	err = qtee_shmbridge_allocate_shm(wrapped_key_size, &shm_key);
-	if (err)
-		return -ENOMEM;
-
-	err = qtee_shmbridge_allocate_shm(secret_size, &shm_secret);
+	err = qti_hwkm_init(mmio_data);
 	if (err) {
-		qtee_shmbridge_free_shm(&shm_key);
-		return -ENOMEM;
+		pr_err("%s: Error with HWKM init %d\n", __func__, err);
+		return -EINVAL;
 	}
-
-	memcpy(shm_key.vaddr, wrapped_key, wrapped_key_size);
-	qtee_shmbridge_flush_shm_buf(&shm_key);
-
-	memset(shm_secret.vaddr, 0, secret_size);
-	qtee_shmbridge_flush_shm_buf(&shm_secret);
-
-	err = qcom_scm_derive_raw_secret(shm_key.paddr, wrapped_key_size,
-					shm_secret.paddr, secret_size);
-	if (err) {
-		pr_err("%s:SCM call error for raw secret: 0x%x\n", __func__, err);
-		goto exit;
-	}
-
-	qtee_shmbridge_inv_shm_buf(&shm_secret);
-	memcpy(secret, shm_secret.vaddr, secret_size);
-	qtee_shmbridge_inv_shm_buf(&shm_key);
-
-exit:
-	qtee_shmbridge_free_shm(&shm_key);
-	qtee_shmbridge_free_shm(&shm_secret);
-	return err;
-}
-
-static int crypto_qti_hwkm_evict_slot(unsigned int slot)
-{
-	int err = 0;
-
-	err = qcom_scm_clear_ice_key(slot, 0);
-	if (err)
-		pr_err("%s:SCM call Error: 0x%x\n", __func__, err);
-
-	return err;
+	qti_hwkm_init_done = true;
+	return 0;
 }
 
 int crypto_qti_program_key(const struct ice_mmio_data *mmio_data,
 			   const struct blk_crypto_key *key, unsigned int slot,
 			   unsigned int data_unit_mask, int capid)
 {
-	int err = 0, minor_version = 0;
+	int err_program = 0;
+	int err_clear = 0;
+	struct hwkm_cmd cmd_unwrap;
+	struct hwkm_cmd cmd_kdf;
+	struct hwkm_rsp rsp_unwrap;
+	struct hwkm_rsp rsp_kdf;
+
+	struct hwkm_key_policy policy_kdf = {
+		.security_lvl = KM_V1_MANAGED_KEY,
+		.hw_destination = KM_POLICY_ICE_DEST,
+		.key_type = KM_V1_GENERIC_KEY,
+		.enc_allowed = true,
+		.dec_allowed = true,
+		.alg_allowed = KM_V1_AES256_XTS,
+		.km_by_nsec_allowed = true,
+	};
+	struct hwkm_bsve bsve_kdf = {
+		.enabled = true,
+		.km_swc_en = true,
+		.km_child_key_policy_en = true,
+	};
 	union crypto_cfg cfg;
 
 	if ((key->size) <= RAW_SECRET_SIZE) {
@@ -134,21 +115,54 @@ int crypto_qti_program_key(const struct ice_mmio_data *mmio_data,
 		return -EINVAL;
 	}
 
-	if (qti_hwkm_init_required(mmio_data) || !qti_hwkm_is_ice_tpkey_set(mmio_data)) {
-		err = qti_hwkm_init(mmio_data);
-		if (err) {
-			pr_err("%s: Error with HWKM init %d\n", __func__, err);
-			return -EINVAL;
-		}
-		qti_hwkm_init_done = true;
+	if (crypto_qti_hwkm_init(mmio_data))
+		return -EINVAL;
 
-		minor_version = qti_hwkm_get_reg_data(mmio_data->ice_hwkm_mmio,
-						QTI_HWKM_ICE_RG_IPCAT_VERSION, MINOR_VERSION_OFFSET,
-						MINOR_VERSION_BITS_MASK, ICE_SLAVE);
-
-		pr_debug("HWKM version is %d.\n", minor_version);
-		offset = (minor_version < 1) ? 10 : 0;
+	/* Failsafe, clear GP_KEYSLOT in case it is not empty for any reason */
+	err_clear = crypto_qti_hwkm_evict_slot(GP_KEYSLOT, false);
+	if (err_clear && (err_clear != SLOT_EMPTY_ERROR)) {
+		pr_err("%s: Error clearing GP slot %d, err %d\n",
+			__func__, GP_KEYSLOT, err_clear);
+		return -EINVAL;
 	}
+
+	/* Unwrap keyblob into a non ICE slot using the transport key */
+	memset(&cmd_unwrap, 0, sizeof(cmd_unwrap));
+	cmd_unwrap.op = KEY_UNWRAP_IMPORT;
+	cmd_unwrap.unwrap.dks = GP_KEYSLOT;
+	cmd_unwrap.unwrap.kwk = TPKEY_SLOT_ICEMEM_SLAVE;
+	if ((key->size) == KEY_WRAPPED_SIZE) {
+		cmd_unwrap.unwrap.sz = key->size;
+		memcpy(cmd_unwrap.unwrap.wkb, key->raw, cmd_unwrap.unwrap.sz);
+	} else {
+		cmd_unwrap.unwrap.sz = (key->size) - RAW_SECRET_SIZE;
+		memcpy(cmd_unwrap.unwrap.wkb, (key->raw) + RAW_SECRET_SIZE,
+		       cmd_unwrap.unwrap.sz);
+	}
+
+	err_program = qti_hwkm_handle_cmd(&cmd_unwrap, &rsp_unwrap);
+	if (err_program) {
+		pr_err("%s: Error with key unwrap %d\n", __func__, err_program);
+		return -EINVAL;
+	}
+
+	/* Failsafe, clear the ICE keyslot in case it is not empty for any reason */
+	err_clear = crypto_qti_hwkm_evict_slot(KEYMANAGER_ICE_MAP_SLOT(slot), true);
+	if (err_clear && (err_clear != SLOT_EMPTY_ERROR)) {
+		pr_err("%s: Error clearing ICE slot %d, err %d\n",
+			__func__, KEYMANAGER_ICE_MAP_SLOT(slot), err_clear);
+		return -EINVAL;
+	}
+
+	/* Derive a 512-bit key which will be the key to encrypt/decrypt data */
+	memset(&cmd_kdf, 0, sizeof(cmd_kdf));
+	cmd_kdf.op = SYSTEM_KDF;
+	cmd_kdf.kdf.dks = KEYMANAGER_ICE_MAP_SLOT(slot);
+	cmd_kdf.kdf.kdk = GP_KEYSLOT;
+	cmd_kdf.kdf.policy = policy_kdf;
+	cmd_kdf.kdf.bsve = bsve_kdf;
+	cmd_kdf.kdf.sz = round_up(strlen(INLINECRYPT_CTX), BYTE_ORDER_VAL);
+	memcpy(cmd_kdf.kdf.ctx, INLINECRYPT_CTX, strlen(INLINECRYPT_CTX));
 
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.dusize = data_unit_mask;
@@ -156,44 +170,47 @@ int crypto_qti_program_key(const struct ice_mmio_data *mmio_data,
 	cfg.cfge = 0x80;
 
 	ice_writel(mmio_data->ice_base_mmio, 0x0, (ICE_LUT_KEYS_CRYPTOCFG_R_16 +
-					ICE_LUT_KEYS_CRYPTOCFG_OFFSET*slot));
+					ICE_LUT_KEYS_CRYPTOCFG_OFFSET * slot));
 	/* Make sure CFGE is cleared */
 	wmb();
 
-	/*
-	 * Call TZ to get a contents keyblob
-	 * TZ unwraps the derivation key, derives a 512 bit XTS key
-	 * and wraps it with the TP Key. It then unwraps to the ICE slot.
-	 */
-	err = crypto_qti_program_hwkm_tz(key, KEYMANAGER_ICE_MAP_SLOT(slot, offset));
-	if (err) {
-		pr_err("%s: Error programming hwkm keyblob , err = %d\n",
-								__func__, err);
-		goto exit;
+	err_program = qti_hwkm_handle_cmd(&cmd_kdf, &rsp_kdf);
+	if (err_program) {
+		pr_err("%s: Error programming key %d, slot %d\n", __func__,
+		       err_program, slot);
+		crypto_qti_hwkm_evict_slot(GP_KEYSLOT, false);
+		return -EINVAL;
 	}
 
-	ice_writel(mmio_data->ice_base_mmio, cfg.regval[0],
-		(ICE_LUT_KEYS_CRYPTOCFG_R_16 + ICE_LUT_KEYS_CRYPTOCFG_OFFSET*slot));
+	err_clear = crypto_qti_hwkm_evict_slot(GP_KEYSLOT, false);
+	if (err_clear) {
+		pr_err("%s: Error unwrapped slot clear %d\n", __func__, err_clear);
+		return -EINVAL;
+	}
+
+	ice_writel(mmio_data->ice_base_mmio, cfg.regval[0], (ICE_LUT_KEYS_CRYPTOCFG_R_16 +
+					ICE_LUT_KEYS_CRYPTOCFG_OFFSET * slot));
 	/* Make sure CFGE is enabled before moving forward */
 	wmb();
 
-exit:
-	return err;
+	return err_program;
 }
 EXPORT_SYMBOL(crypto_qti_program_key);
 
 int crypto_qti_invalidate_key(const struct ice_mmio_data *mmio_data,
 			      unsigned int slot)
 {
-	int err = 0;
+	int err;
 
 	if (!qti_hwkm_init_done)
 		return 0;
 
 	/* Clear key from ICE keyslot */
-	err = crypto_qti_hwkm_evict_slot(KEYMANAGER_ICE_MAP_SLOT(slot, offset));
-	if (err)
+	err = crypto_qti_hwkm_evict_slot(KEYMANAGER_ICE_MAP_SLOT(slot), true);
+	if (err) {
 		pr_err("%s: Error with key clear %d, slot %d\n", __func__, err, slot);
+		err = -EINVAL;
+	}
 
 	return err;
 }
@@ -205,26 +222,104 @@ void crypto_qti_disable_platform(void)
 }
 EXPORT_SYMBOL(crypto_qti_disable_platform);
 
-int crypto_qti_derive_raw_secret_platform(
-				const u8 *wrapped_key,
-				unsigned int wrapped_key_size, u8 *secret,
-				unsigned int secret_size)
+int crypto_qti_derive_raw_secret_platform(const u8 *wrapped_key,
+					  unsigned int wrapped_key_size,
+					  u8 *secret, unsigned int secret_size)
 {
-	int err = 0;
+	int err_program = 0;
+	int err_clear = 0;
+	struct hwkm_cmd cmd_unwrap;
+	struct hwkm_cmd cmd_kdf;
+	struct hwkm_cmd cmd_read;
+	struct hwkm_rsp rsp_unwrap;
+	struct hwkm_rsp rsp_kdf;
+	struct hwkm_rsp rsp_read;
 
-	/*
-	 * Call TZ to get a raw secret
-	 * TZ unwraps the derivation key, derives a CMAC key
-	 * and then another derivation to get 32 bytes of key data.
-	 */
-	err = crypto_qti_get_hwkm_raw_secret_tz(wrapped_key, wrapped_key_size,
-						secret, secret_size);
-	if (err) {
-		pr_err("%s: Error with getting derived contents keyblob , err = %d\n",
-							__func__, err);
+	struct hwkm_key_policy policy_kdf = {
+		.security_lvl = KM_V1_SW_KEY,
+		.hw_destination = KM_POLICY_ICE_DEST,
+		.key_type = KM_V1_GENERIC_KEY,
+		.enc_allowed = true,
+		.dec_allowed = true,
+		.alg_allowed = KM_V1_AES256_CBC,
+		.km_by_nsec_allowed = true,
+	};
+	struct hwkm_bsve bsve_kdf = {
+		.enabled = true,
+		.km_swc_en = true,
+		.km_child_key_policy_en = true,
+	};
+
+	if (wrapped_key_size != KEY_WRAPPED_SIZE) {
+		memcpy(secret, wrapped_key, secret_size);
+		return 0;
 	}
 
-	return err;
+	/* the key manager is brought up at UFS host init; this runs after it */
+	if (!qti_hwkm_init_done)
+		return -EAGAIN;
+
+	err_clear = crypto_qti_hwkm_evict_slot(GP_KEYSLOT, false);
+	if (err_clear && (err_clear != SLOT_EMPTY_ERROR)) {
+		pr_err("%s: Error clearing GP slot %d, err %d\n",
+			__func__, GP_KEYSLOT, err_clear);
+		return -EINVAL;
+	}
+
+	memset(&cmd_unwrap, 0, sizeof(cmd_unwrap));
+	cmd_unwrap.op = KEY_UNWRAP_IMPORT;
+	cmd_unwrap.unwrap.dks = GP_KEYSLOT;
+	cmd_unwrap.unwrap.kwk = TPKEY_SLOT_ICEMEM_SLAVE;
+	cmd_unwrap.unwrap.sz = wrapped_key_size;
+	memcpy(cmd_unwrap.unwrap.wkb, wrapped_key, cmd_unwrap.unwrap.sz);
+
+	err_program = qti_hwkm_handle_cmd(&cmd_unwrap, &rsp_unwrap);
+	if (err_program) {
+		pr_err("%s: Error with key unwrap %d\n", __func__, err_program);
+		return -EINVAL;
+	}
+
+	err_clear = crypto_qti_hwkm_evict_slot(RAW_SECRET_KEYSLOT, false);
+	if (err_clear && (err_clear != SLOT_EMPTY_ERROR)) {
+		pr_err("%s: Error clearing raw secret slot %d, err %d\n",
+			__func__, RAW_SECRET_KEYSLOT, err_clear);
+		return -EINVAL;
+	}
+
+	memset(&cmd_kdf, 0, sizeof(cmd_kdf));
+	cmd_kdf.op = SYSTEM_KDF;
+	cmd_kdf.kdf.dks = RAW_SECRET_KEYSLOT;
+	cmd_kdf.kdf.kdk = GP_KEYSLOT;
+	cmd_kdf.kdf.policy = policy_kdf;
+	cmd_kdf.kdf.bsve = bsve_kdf;
+	cmd_kdf.kdf.sz = round_up(strlen(RAW_SECRET_CTX), BYTE_ORDER_VAL);
+	memcpy(cmd_kdf.kdf.ctx, RAW_SECRET_CTX, strlen(RAW_SECRET_CTX));
+
+	err_program = qti_hwkm_handle_cmd(&cmd_kdf, &rsp_kdf);
+	if (err_program) {
+		pr_err("%s: Error deriving secret %d, slot %d\n", __func__,
+		       err_program, RAW_SECRET_KEYSLOT);
+		err_program = -EINVAL;
+		goto out;
+	}
+
+	/* Read the KDF key for the raw secret */
+	memset(&cmd_read, 0, sizeof(cmd_read));
+	cmd_read.op = KEY_SLOT_RDWR;
+	cmd_read.rdwr.slot = RAW_SECRET_KEYSLOT;
+	cmd_read.rdwr.is_write = false;
+	err_program = qti_hwkm_handle_cmd(&cmd_read, &rsp_read);
+	if (err_program) {
+		pr_err("%s: Error with key read %d\n", __func__, err_program);
+		err_program = -EINVAL;
+	} else {
+		memcpy(secret, rsp_read.rdwr.key, min_t(unsigned int, secret_size, rsp_read.rdwr.sz));
+	}
+
+out:
+	crypto_qti_hwkm_evict_slot(GP_KEYSLOT, false);
+	crypto_qti_hwkm_evict_slot(RAW_SECRET_KEYSLOT, false);
+	return err_program;
 }
 EXPORT_SYMBOL(crypto_qti_derive_raw_secret_platform);
 
